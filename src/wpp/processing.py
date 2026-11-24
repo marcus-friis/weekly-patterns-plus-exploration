@@ -80,6 +80,8 @@ if __name__ == "__main__":
         "DATE_RANGE_START",
         "DATE_RANGE_END",
         "VISITOR_COUNTS",
+        "MEDIAN_DWELL",
+        "DISTANCE_FROM_HOME",
         "VISITOR_HOME_CBGS",
         "VISITOR_HOME_AGGREGATION",
         "RELATED_SAME_DAY_BRAND",
