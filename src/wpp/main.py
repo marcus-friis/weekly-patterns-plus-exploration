@@ -22,14 +22,14 @@ def agg_categories(df: pl.DataFrame, by: str | list[str]) -> pl.DataFrame:
         pl.len().alias("NUM_POIS"),
         pl.col("SEGREGATION").mean(),
         (
-            (pl.col("SEGREGATION") * pl.col("TOTAL_VISITORS")).sum()
-            / pl.col("TOTAL_VISITORS").sum()
+            (pl.col("SEGREGATION") * pl.col("VISITS_FROM_CBGS")).sum()
+            / pl.col("VISITS_FROM_CBGS").sum()
         ).alias("W_SEGREGATION"),
-        pl.col("TOTAL_VISITORS").sum(),
-        pl.col("TOTAL_VISITORS").mean().alias("AVG_VISITORS"),
+        pl.col("VISITS_FROM_CBGS").sum(),
+        pl.col("VISITS_FROM_CBGS").mean().alias("AVG_VISITS_FROM_CBGS"),
         (
-            (pl.col("DISTANCE_FROM_CBGS") * pl.col("TOTAL_VISITORS")).sum()
-            / pl.col("TOTAL_VISITORS").sum()
+            (pl.col("DISTANCE_FROM_CBGS") * pl.col("VISITS_FROM_CBGS")).sum()
+            / pl.col("VISITS_FROM_CBGS").sum()
         ).alias("DISTANCE_FROM_CBGS"),
     ]
 
@@ -40,27 +40,22 @@ def agg_categories(df: pl.DataFrame, by: str | list[str]) -> pl.DataFrame:
 
 
 if __name__ == "__main__":
+    # FEATURES:
+    # POI -> MSA, CBG, BRAND, CATEGORY, GEOM
+    # VISITS -> VISITOR_COUNTS, MEDIAN_DWELL, DISTANCE_FROM_HOME, SEGREGATION, DISTANCE_FROM_CBGS
+    # PRISM -> CELL, TMAX, TMEAN, TMIN, ANOM, (PRECIPITATION)
+
     # load and prepare data
     with db.get_con(DB_PATH, read_only=True) as con:
-        pois_dim = cache.cached_parquet(
-            "pois",
-            lambda: data.load_pois(con),
-        )
-        poi_visits = cache.cached_parquet(
-            "static_poi_segregation",
-            lambda: data.load_static_poi_segregation(con),
-        ).with_columns(pl.col("TOTAL_VISITORS").cast(pl.Float64))
-        pois = pois_dim.join(poi_visits, on="ID_STORE")
-        categories = agg_categories(pois, ["CATEGORY", "NAICS_TITLE"])
+        pois_dim = data.load_pois(con)
+        # poi_visits = data.load_static_poi_segregation(con).with_columns(
+        #     pl.col("TOTAL_VISITORS").cast(pl.Float64)
+        # )
+        # pois = pois_dim.join(poi_visits, on="ID_STORE")
+        # categories = agg_categories(pois, ["CATEGORY", "NAICS_TITLE"])
 
-        poi_visits_weekly = cache.cached_parquet(
-            "weekly_poi_visits",
-            lambda: data.load_weekly_poi_visits(con),
-        )
-        poi_segregation_weekly = cache.cached_parquet(
-            "weekly_poi_segregation",
-            lambda: data.load_weekly_poi_segregation(con),
-        )
+        poi_visits_weekly = data.load_weekly_poi_visits(con)
+        poi_segregation_weekly = data.load_weekly_poi_segregation(con)
 
     pois_weekly = pois_dim.join(poi_visits_weekly, on="ID_STORE").join(
         poi_segregation_weekly,
@@ -68,22 +63,6 @@ if __name__ == "__main__":
         how="left",
     )
     categories_weekly = agg_categories(pois_weekly, ["CATEGORY", "DATE_RANGE_START"])
-
-    # FEATURES:
-    # POI -> MSA, CBG, BRAND, CATEGORY, GEOM
-    # VISITS -> VISITOR_COUNTS, MEDIAN_DWELL, DISTANCE_FROM_HOME, SEGREGATION, DISTANCE_FROM_CBGS
-    # PRISM -> CELL, TMAX, TMEAN, TMIN, ANOM, (PRECIPITATION)
-
-    # segregation
-    # msas = pois.group_by("CBSA_NAME").agg(
-    #     pl.col("SEGREGATION").mean().alias("AVG_SEGREGATION"),
-    #     (
-    #         (pl.col("SEGREGATION") * pl.col("TOTAL_VISITORS")).sum()
-    #         / pl.col("TOTAL_VISITORS").sum()
-    #     ).alias("W_AVG_SEGREGATION"),
-    # )
-    # print("Segregation by MSA")
-    # print(msas.sort("CBSA_NAME"))
 
     # fig, ax = plt.subplots()
     # x = pois_weekly.filter(pl.col("DISTANCE_FROM_CBGS").is_not_null())

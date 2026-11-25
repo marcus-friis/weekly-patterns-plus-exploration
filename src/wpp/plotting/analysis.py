@@ -36,7 +36,7 @@ def plot_categories(categories: pl.DataFrame) -> Figure:
     for ax, (x, title) in zip(
         axes,
         [
-            ("TOTAL_VISITORS", "Visitors vs segregation"),
+            ("VISITS_FROM_CBGS", "Visitors vs segregation"),
             ("DISTANCE_FROM_CBGS", "Distance vs segregation"),
         ],
     ):
@@ -182,7 +182,7 @@ def plot_relationships(pois: pl.DataFrame) -> Figure:
     pdf = pois.to_pandas()
     sns.histplot(
         data=pdf,
-        x="TOTAL_VISITORS",
+        x="VISITS_FROM_CBGS",
         y="SEGREGATION",
         log_scale=(True, False),
         ax=axes[0],
@@ -299,8 +299,8 @@ def plot_weekly_msa_segregation(pois_weekly: pl.DataFrame) -> Figure:
     msas = pois_weekly.group_by("DATE_RANGE_START", "CBSA_NAME").agg(
         pl.col("SEGREGATION").mean().alias("AVG_SEGREGATION"),
         (
-            (pl.col("SEGREGATION") * pl.col("TOTAL_VISITORS")).sum()
-            / pl.col("TOTAL_VISITORS").sum()
+            (pl.col("SEGREGATION") * pl.col("VISITS_FROM_CBGS")).sum()
+            / pl.col("VISITS_FROM_CBGS").sum()
         ).alias("W_AVG_SEGREGATION"),
     )
     fig, ax = plt.subplots(figsize=(10, 6))

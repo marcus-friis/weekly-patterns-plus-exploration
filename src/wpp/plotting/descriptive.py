@@ -29,7 +29,7 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
         [
             "DATE_RANGE_START",
             "ID_STORE",
-            "TOTAL_VISITORS",
+            "VISITS_FROM_CBGS",
             "DISTANCE_FROM_CBGS",
             "SEGREGATION",
         ],
@@ -39,8 +39,8 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
         .agg(
             pl.len().alias("NUM_ROWS"),
             pl.col("ID_STORE").n_unique().alias("NUM_POIS"),
-            pl.col("TOTAL_VISITORS").sum().alias("TOTAL_VISITORS"),
-            pl.col("TOTAL_VISITORS").median().alias("MEDIAN_VISITORS"),
+            pl.col("VISITS_FROM_CBGS").sum().alias("VISITS_FROM_CBGS"),
+            pl.col("VISITS_FROM_CBGS").median().alias("MEDIAN_VISITS_FROM_CBGS"),
             pl.col("DISTANCE_FROM_CBGS").mean().alias("MEAN_DIST"),
             pl.col("SEGREGATION").mean().alias("MEAN_SEGREGATION"),
         )
@@ -58,8 +58,8 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
     plots = [
         ("NUM_ROWS", "Rows"),
         ("NUM_POIS", "Unique POIs"),
-        ("TOTAL_VISITORS", "Total visitors"),
-        ("MEDIAN_VISITORS", "Median visitors per row"),
+        ("VISITS_FROM_CBGS", "Total visitors"),
+        ("MEDIAN_VISITS_FROM_CBGS", "Median visitors per row"),
         ("MEAN_DIST", "Mean distance"),
         ("MEAN_SEGREGATION", "Mean segregation"),
     ]
@@ -117,7 +117,7 @@ def plot_weekly_distribution(
 
 def plot_poi_metrics_ccdf(pois: pl.DataFrame) -> Figure:
     _require_columns(
-        pois, ["ID_STORE", "CATEGORY", "TOTAL_VISITORS", "DISTANCE_FROM_CBGS"]
+        pois, ["ID_STORE", "CATEGORY", "VISITS_FROM_CBGS", "DISTANCE_FROM_CBGS"]
     )
     fig, axes = plt.subplots(2, 2, figsize=(12, 10), constrained_layout=True)
 
@@ -131,18 +131,18 @@ def plot_poi_metrics_ccdf(pois: pl.DataFrame) -> Figure:
 
     visitors = (
         pois.group_by("ID_STORE")
-        .agg(pl.col("TOTAL_VISITORS").sum())["TOTAL_VISITORS"]
+        .agg(pl.col("VISITS_FROM_CBGS").sum())["VISITS_FROM_CBGS"]
         .to_numpy()
     )
     draw_ccdf(axes[0, 0], visitors, marker=".", linestyle="", alpha=0.7)
     for (category,), df in (
         pois.group_by(["CATEGORY", "ID_STORE"])
-        .agg(pl.col("TOTAL_VISITORS").sum())
+        .agg(pl.col("VISITS_FROM_CBGS").sum())
         .group_by("CATEGORY")
     ):
         draw_ccdf(
             axes[0, 1],
-            df["TOTAL_VISITORS"].to_numpy(),
+            df["VISITS_FROM_CBGS"].to_numpy(),
             alpha=0.7,
             color=PALETTE.get(category, "#4C78A8"),
             label=category.replace("_", " "),
