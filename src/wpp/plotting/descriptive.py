@@ -30,7 +30,7 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
             "DATE_RANGE_START",
             "ID_STORE",
             "TOTAL_VISITORS",
-            "AVG_DIST",
+            "DISTANCE_FROM_CBGS",
             "SEGREGATION",
         ],
     )
@@ -41,7 +41,7 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
             pl.col("ID_STORE").n_unique().alias("NUM_POIS"),
             pl.col("TOTAL_VISITORS").sum().alias("TOTAL_VISITORS"),
             pl.col("TOTAL_VISITORS").median().alias("MEDIAN_VISITORS"),
-            pl.col("AVG_DIST").mean().alias("MEAN_DIST"),
+            pl.col("DISTANCE_FROM_CBGS").mean().alias("MEAN_DIST"),
             pl.col("SEGREGATION").mean().alias("MEAN_SEGREGATION"),
         )
         .sort("DATE_RANGE_START")
@@ -116,7 +116,9 @@ def plot_weekly_distribution(
 
 
 def plot_poi_metrics_ccdf(pois: pl.DataFrame) -> Figure:
-    _require_columns(pois, ["ID_STORE", "CATEGORY", "TOTAL_VISITORS", "AVG_DIST"])
+    _require_columns(
+        pois, ["ID_STORE", "CATEGORY", "TOTAL_VISITORS", "DISTANCE_FROM_CBGS"]
+    )
     fig, axes = plt.subplots(2, 2, figsize=(12, 10), constrained_layout=True)
 
     def draw_ccdf(ax, values: np.ndarray, **kwargs: object) -> None:
@@ -147,17 +149,19 @@ def plot_poi_metrics_ccdf(pois: pl.DataFrame) -> Figure:
         )
 
     distances = (
-        pois.group_by("ID_STORE").agg(pl.col("AVG_DIST").mean())["AVG_DIST"].to_numpy()
+        pois.group_by("ID_STORE")
+        .agg(pl.col("DISTANCE_FROM_CBGS").mean())["DISTANCE_FROM_CBGS"]
+        .to_numpy()
     )
     draw_ccdf(axes[1, 0], distances, marker=".", linestyle="", alpha=0.7)
     for (category,), df in (
         pois.group_by(["CATEGORY", "ID_STORE"])
-        .agg(pl.col("AVG_DIST").mean())
+        .agg(pl.col("DISTANCE_FROM_CBGS").mean())
         .group_by("CATEGORY")
     ):
         draw_ccdf(
             axes[1, 1],
-            df["AVG_DIST"].to_numpy(),
+            df["DISTANCE_FROM_CBGS"].to_numpy(),
             alpha=0.7,
             color=PALETTE.get(category, "#4C78A8"),
             label=category.replace("_", " "),
@@ -219,7 +223,10 @@ def plot_all(
         _save_figure(plot_pois_weekly(pois_weekly), base_path / "pois_weekly_stats.pdf")
         _save_figure(
             plot_weekly_distribution(
-                pois_weekly, "AVG_DIST", ylabel="Average distance", log_scale=True
+                pois_weekly,
+                "DISTANCE_FROM_CBGS",
+                ylabel="Average distance",
+                log_scale=True,
             ),
             base_path / "weekly_distance_distribution.pdf",
         )

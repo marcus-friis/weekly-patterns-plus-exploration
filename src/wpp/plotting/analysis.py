@@ -37,7 +37,7 @@ def plot_categories(categories: pl.DataFrame) -> Figure:
         axes,
         [
             ("TOTAL_VISITORS", "Visitors vs segregation"),
-            ("AVG_DIST", "Distance vs segregation"),
+            ("DISTANCE_FROM_CBGS", "Distance vs segregation"),
         ],
     ):
         if not other.is_empty():
@@ -128,7 +128,7 @@ def plot_categories_weekly_linechart(categories_weekly: pl.DataFrame) -> Figure:
     sns.lineplot(
         data=raw,
         x="DATE_RANGE_START",
-        y="AVG_DIST",
+        y="DISTANCE_FROM_CBGS",
         hue="CATEGORY",
         palette=PALETTE,
         ax=axes[1, 0],
@@ -140,7 +140,7 @@ def plot_categories_weekly_linechart(categories_weekly: pl.DataFrame) -> Figure:
                 (pl.col(c) - pl.col(c).mean().over("CATEGORY"))
                 / pl.col(c).std().over("CATEGORY")
             ).alias(f"{c}_Z")
-            for c in ["SEGREGATION", "AVG_DIST"]
+            for c in ["SEGREGATION", "DISTANCE_FROM_CBGS"]
         ]
     ).to_pandas()
     sns.lineplot(
@@ -155,7 +155,7 @@ def plot_categories_weekly_linechart(categories_weekly: pl.DataFrame) -> Figure:
     sns.lineplot(
         data=standardized,
         x="DATE_RANGE_START",
-        y="AVG_DIST_Z",
+        y="DISTANCE_FROM_CBGS_Z",
         hue="CATEGORY",
         palette=PALETTE,
         ax=axes[1, 1],
@@ -168,7 +168,7 @@ def plot_categories_weekly_scatter(categories_weekly: pl.DataFrame) -> Figure:
     fig, ax = plt.subplots(figsize=(10, 10))
     sns.scatterplot(
         data=categories_weekly.to_pandas(),
-        x="AVG_DIST",
+        x="DISTANCE_FROM_CBGS",
         y="SEGREGATION",
         hue="CATEGORY",
         palette=PALETTE,
@@ -188,7 +188,11 @@ def plot_relationships(pois: pl.DataFrame) -> Figure:
         ax=axes[0],
     )
     sns.histplot(
-        data=pdf, x="AVG_DIST", y="SEGREGATION", log_scale=(True, False), ax=axes[1]
+        data=pdf,
+        x="DISTANCE_FROM_CBGS",
+        y="SEGREGATION",
+        log_scale=(True, False),
+        ax=axes[1],
     )
     sns.despine(fig=fig)
     return fig
