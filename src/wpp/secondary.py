@@ -67,10 +67,13 @@ def fit_binned(df: pl.DataFrame, outcome: str, base_bin: str):
 def run(
     pois_weekly: pl.DataFrame,
     f: FilterType,
-    exog: str,
-    outcome: str,
+    exogs: Sequence[str],
+    outcomes: Sequence[str],
     figure_path: Path,
     filter_name: str,
+    *,
+    plot_descriptive: bool = True,
+    run_models: bool = True,
 ) -> None:
     # one output folder per filter so runs don't overwrite each other
     out = figure_path / filter_name
@@ -81,33 +84,52 @@ def run(
         print(f"[{filter_name}] no rows after filtering, skipping")
         return
 
-    # descriptive plots
-    for fn, name in [
-        (plotting.descriptive.plot_poi_week_distributions, "poi-week-distributions"),
-        (plotting.descriptive.plot_poi_week_over_time, "poi-week-over-time"),
-        (plotting.descriptive.plot_poi_relations, "poi-week-relations"),
-    ]:
-        fig = fn(pois_weekly)
-        fig.savefig(out / f"{name}.png", bbox_inches="tight")
-        plt.close(fig)
+    # descriptive plots (independent of exog/outcome, so made once per filter)
+    if plot_descriptive:
+        for fn, name in [
+            (
+                plotting.descriptive.plot_poi_week_distributions,
+                "poi-week-distributions",
+            ),
+            (plotting.descriptive.plot_poi_week_over_time, "poi-week-over-time"),
+            (plotting.descriptive.plot_poi_relations, "poi-week-relations"),
+        ]:
+            fig = fn(pois_weekly)
+            fig.savefig(out / f"{name}.png", bbox_inches="tight")
+            plt.close(fig)
 
-    # temperature bins
-    breaks, labels, base_bin = get_bins(exog)
-    pois_weekly = pois_weekly.with_columns(
-        pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
-    )
+    if run_models:
+        for exog in exogs:
+            # temperature bins (depend on exog only, so binned once per exog)
+            breaks, labels, base_bin = get_bins(exog)
+            binned = pois_weekly.with_columns(
+                pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
+            )
 
-    fig = plotting.models.plot_tbin_distribution(pois_weekly, labels, SEASONS)
-    fig.savefig(out / "tbin-distribution.png", bbox_inches="tight")
-    plt.close(fig)
+            fig = plotting.models.plot_tbin_distribution(binned, labels, SEASONS)
+            fig.savefig(out / f"tbin-distribution-{exog}.png", bbox_inches="tight")
+            plt.close(fig)
 
+            for outcome in outcomes:
+                print(f"[{filter_name}] {exog} -> {outcome}")
+                run_model(binned, exog, outcome, labels, base_bin, out / "models")
+
+
+def run_model(
+    binned: pl.DataFrame,
+    exog: str,
+    outcome: str,
+    labels: list[str],
+    base_bin: str,
+    model_path: Path,
+) -> None:
     # models: all rows + each season
-    model_all = fit_binned(pois_weekly, outcome, base_bin)
+    model_all = fit_binned(binned, outcome, base_bin)
     model_all.summary()
 
     seasonal = {
         season: fit_binned(
-            pois_weekly.filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
+            binned.filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
             outcome,
             base_bin,
         )
@@ -123,17 +145,15 @@ def run(
         )
     plotting.models.plot_model(model_all, labels, base_bin, ax, label="All", offset=0)
     ax.legend(frameon=False)
-    ax.set_title(
-        f"Fixed effect coef for\n{outcome} ~ {exog} | POI + WEEK\n({filter_name})"
-    )
-    fig.savefig(out / "models" / f"{exog}~{outcome}-model.png", bbox_inches="tight")
+    ax.set_title(f"Fixed effect coef\n{outcome} ~ {exog} | POI + WEEK")
+    fig.savefig(model_path / f"{exog}~{outcome}-model.png", bbox_inches="tight")
     plt.close(fig)
 
 
 if __name__ == "__main__":
     figure_path = ROOT / "xdfiguresxd"
-    exog = "AVG_TMAX_ANOM"
-    outcome = "DISTANCE_FROM_CBGS"
+    exogs = ["AVG_TMAX_ANOM", "AVG_TMAX"]
+    outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION"]
 
     def poi_filter(min_groups: int, min_visitors: int) -> tuple[pl.Expr, ...]:
         return (
@@ -157,8 +177,8 @@ if __name__ == "__main__":
         run(
             pois_weekly=pois_weekly,
             f=f,
-            exog=exog,
-            outcome=outcome,
+            exogs=exogs,
+            outcomes=outcomes,
             figure_path=figure_path,
             filter_name=name,
         )
