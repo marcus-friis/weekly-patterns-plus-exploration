@@ -5,6 +5,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import seaborn as sns
+from matplotlib.colors import LogNorm
 from matplotlib.figure import Figure
 
 from wpp.config import PALETTE
@@ -410,4 +411,69 @@ def plot_poi_week_over_time(pois_weekly: pl.DataFrame) -> Figure:
     fig.suptitle(r"Aggregate POI over time")
     fig.tight_layout()
 
+    return fig
+
+
+def plot_poi_relations(pois: pl.DataFrame) -> Figure:
+    fig, axes = plt.subplots(2, 4, layout="constrained", figsize=(12, 6))
+    axes = axes.flatten()
+
+    linear_cols = {"SEGREGATION", "MEDIAN_DWELL"}  # everything else is log-scaled
+
+    df = pois.with_columns(
+        pl.col(
+            "VISITOR_COUNTS", "VISITORS_FROM_CBGS", "SEGREGATION", "MEDIAN_DWELL"
+        ).cast(pl.Float64)
+    )
+
+    col_pairs = [
+        ("VISITOR_COUNTS", "VISITORS_FROM_CBGS"),
+        ("DISTANCE_FROM_HOME", "DISTANCE_FROM_CBGS"),
+        ("DISTANCE_FROM_HOME", "VISITOR_COUNTS"),
+        ("DISTANCE_FROM_CBGS", "VISITORS_FROM_CBGS"),
+        ("VISITORS_FROM_CBGS", "SEGREGATION"),
+        ("DISTANCE_FROM_CBGS", "SEGREGATION"),
+        ("DISTANCE_FROM_HOME", "MEDIAN_DWELL"),
+        ("SEGREGATION", "MEDIAN_DWELL"),
+    ]
+
+    def scale(col: str) -> str:
+        return "linear" if col in linear_cols else "log"
+
+    def make_bins(values: np.ndarray, col: str, n: int = 60) -> np.ndarray:
+        lo, hi = values.min(), values.max()
+        if scale(col) == "log":
+            return np.logspace(np.log10(lo), np.log10(hi), n)
+        return np.linspace(lo, hi, n)
+
+    # Pass 1: compute every histogram
+    hists = []
+    for c1, c2 in col_pairs:
+        sub = df.select(c1, c2).drop_nulls()
+        sub = sub.filter(pl.col(c1).is_finite() & pl.col(c2).is_finite())
+        # Only log-scaled columns need strictly positive values
+        for c in (c1, c2):
+            if scale(c) == "log":
+                sub = sub.filter(pl.col(c) > 0)
+
+        x, y = sub[c1].to_numpy(), sub[c2].to_numpy()
+        h, xe, ye = np.histogram2d(x, y, bins=[make_bins(x, c1), make_bins(y, c2)])
+        hists.append((h, xe, ye))
+
+    # One shared color scale across all panels
+    vmax = max(h.max() for h, _, _ in hists)
+    norm = LogNorm(vmin=1, vmax=vmax)
+
+    # Pass 2: draw
+    mesh = None
+    for ax, (c1, c2), (h, xe, ye) in zip(axes, col_pairs, hists):
+        h = np.where(h > 0, h, np.nan)  # hide empty cells
+        mesh = ax.pcolormesh(xe, ye, h.T, norm=norm)
+        ax.set(xlabel=c1, ylabel=c2, xscale=scale(c1), yscale=scale(c2))
+
+    assert mesh, r"Mesh not defined, idk why ¯\_(ツ)_/¯"
+
+    fig.colorbar(mesh, ax=axes, label="Count", shrink=0.9)
+    fig.suptitle("Metric relationships")
+    sns.despine(fig)
     return fig

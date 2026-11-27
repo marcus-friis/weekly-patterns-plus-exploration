@@ -61,3 +61,6 @@ if __name__ == "__main__":
     # plot POI aggregates over time
     fig = plotting.descriptive.plot_poi_week_over_time(pois_weekly)
     fig.savefig(FIGURE_PATH / "poi-week-over-time.png")
+    # plot POI x week metric relationships
+    fig = plotting.descriptive.plot_poi_relations(pois_weekly)
+    fig.savefig(FIGURE_PATH / "poi-week-relations.png")
