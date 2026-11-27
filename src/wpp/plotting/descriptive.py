@@ -29,7 +29,7 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
         [
             "DATE_RANGE_START",
             "ID_STORE",
-            "VISITS_FROM_CBGS",
+            "VISITORS_FROM_CBGS",
             "DISTANCE_FROM_CBGS",
             "SEGREGATION",
         ],
@@ -39,8 +39,8 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
         .agg(
             pl.len().alias("NUM_ROWS"),
             pl.col("ID_STORE").n_unique().alias("NUM_POIS"),
-            pl.col("VISITS_FROM_CBGS").sum().alias("VISITS_FROM_CBGS"),
-            pl.col("VISITS_FROM_CBGS").median().alias("MEDIAN_VISITS_FROM_CBGS"),
+            pl.col("VISITORS_FROM_CBGS").sum().alias("VISITORS_FROM_CBGS"),
+            pl.col("VISITORS_FROM_CBGS").median().alias("MEDIAN_VISITS_FROM_CBGS"),
             pl.col("DISTANCE_FROM_CBGS").mean().alias("MEAN_DIST"),
             pl.col("SEGREGATION").mean().alias("MEAN_SEGREGATION"),
         )
@@ -58,7 +58,7 @@ def plot_pois_weekly(pois_weekly: pl.DataFrame) -> Figure:
     plots = [
         ("NUM_ROWS", "Rows"),
         ("NUM_POIS", "Unique POIs"),
-        ("VISITS_FROM_CBGS", "Total visitors"),
+        ("VISITORS_FROM_CBGS", "Total visitors"),
         ("MEDIAN_VISITS_FROM_CBGS", "Median visitors per row"),
         ("MEAN_DIST", "Mean distance"),
         ("MEAN_SEGREGATION", "Mean segregation"),
@@ -117,7 +117,7 @@ def plot_weekly_distribution(
 
 def plot_poi_metrics_ccdf(pois: pl.DataFrame) -> Figure:
     _require_columns(
-        pois, ["ID_STORE", "CATEGORY", "VISITS_FROM_CBGS", "DISTANCE_FROM_CBGS"]
+        pois, ["ID_STORE", "CATEGORY", "VISITORS_FROM_CBGS", "DISTANCE_FROM_CBGS"]
     )
     fig, axes = plt.subplots(2, 2, figsize=(12, 10), constrained_layout=True)
 
@@ -131,18 +131,18 @@ def plot_poi_metrics_ccdf(pois: pl.DataFrame) -> Figure:
 
     visitors = (
         pois.group_by("ID_STORE")
-        .agg(pl.col("VISITS_FROM_CBGS").sum())["VISITS_FROM_CBGS"]
+        .agg(pl.col("VISITORS_FROM_CBGS").sum())["VISITORS_FROM_CBGS"]
         .to_numpy()
     )
     draw_ccdf(axes[0, 0], visitors, marker=".", linestyle="", alpha=0.7)
     for (category,), df in (
         pois.group_by(["CATEGORY", "ID_STORE"])
-        .agg(pl.col("VISITS_FROM_CBGS").sum())
+        .agg(pl.col("VISITORS_FROM_CBGS").sum())
         .group_by("CATEGORY")
     ):
         draw_ccdf(
             axes[0, 1],
-            df["VISITS_FROM_CBGS"].to_numpy(),
+            df["VISITORS_FROM_CBGS"].to_numpy(),
             alpha=0.7,
             color=PALETTE.get(category, "#4C78A8"),
             label=category.replace("_", " "),
@@ -239,3 +239,175 @@ def plot_all(
             ),
             base_path / "weekly_home_group_distribution.pdf",
         )
+
+
+def plot_poi_week_distributions(pois_weekly: pl.DataFrame) -> Figure:
+    def overlay_hist(ax, df, cols, labels, log_x=False, log_y=False, bins=20):
+        data = []
+        for c in cols:
+            x = df[c].cast(pl.Float64).to_numpy()  # nulls -> NaN
+            data.append(x[np.isfinite(x)])
+        allv = np.concatenate(data)
+        if log_x:
+            allv = allv[allv > 0]
+            edges = np.geomspace(allv.min(), allv.max(), bins + 1)
+            ax.set_xscale("log")
+        else:
+            edges = np.linspace(allv.min(), allv.max(), bins + 1)
+        for i, (d, lab) in enumerate(zip(data, labels)):
+            ax.hist(d, bins=edges, alpha=0.6, color=f"C{i}", label=lab)
+        if log_y:
+            ax.set_yscale("log")
+        if len(cols) > 1:
+            ax.legend(frameon=False)
+
+    fig, axes = plt.subplots(2, 4, figsize=(12, 6))
+    overlay_hist(
+        axes[0, 0],
+        pois_weekly,
+        ["VISITOR_COUNTS", "VISITORS_FROM_CBGS"],
+        ["SafeGraph", "Visits"],
+        log_x=True,
+        log_y=True,
+    )
+    axes[0, 0].set_title("Visitors")
+    axes[0, 0].set_xlabel("Visitors per week")
+
+    overlay_hist(
+        axes[0, 1],
+        pois_weekly,
+        ["DISTANCE_FROM_HOME", "DISTANCE_FROM_CBGS"],
+        ["SafeGraph", "Visits"],
+        log_x=True,
+        log_y=True,
+    )
+    axes[0, 1].set_title("Distance from home")
+    axes[0, 1].set_xlabel("Distance (m)")
+
+    overlay_hist(
+        axes[1, 0], pois_weekly, ["MEDIAN_DWELL"], ["Dwell"], log_x=True, log_y=True
+    )
+    axes[1, 0].set_title("Median dwell time")
+    axes[1, 0].set_xlabel("Minutes")
+
+    overlay_hist(axes[1, 1], pois_weekly, ["SEGREGATION"], ["Segregation"])
+    axes[1, 1].set_title("Segregation")
+    axes[1, 1].set_xlabel("Index")
+
+    overlay_hist(
+        axes[0, 2],
+        pois_weekly,
+        ["AVG_TMEAN", "AVG_TMIN", "AVG_TMAX"],
+        ["TMEAN", "TMIN", "TMAX"],
+    )
+    axes[0, 2].set_title("Weekly average temperature")
+    axes[0, 2].set_xlabel("°C")
+
+    overlay_hist(
+        axes[1, 2],
+        pois_weekly,
+        ["AVG_TMEAN_ANOM", "AVG_TMIN_ANOM", "AVG_TMAX_ANOM"],
+        ["TMEAN", "TMIN", "TMAX"],
+    )
+    axes[1, 2].set_title("Weekly average temperature anomaly")
+    axes[1, 2].set_xlabel("°C")
+
+    overlay_hist(
+        axes[0, 3],
+        pois_weekly.with_columns(pl.col("NUM_HOME_GROUPS").fill_null(0)),
+        ["NUM_HOME_GROUPS"],
+        ["Number of CBGS"],
+        log_y=True,
+    )
+    axes[0, 3].set_title("Number of CBGS")
+    axes[0, 3].set_xlabel("Count")
+
+    for ax in axes.flatten():
+        sns.despine(ax=ax)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Count")
+
+    fig.suptitle(r"Distributions per POI $\times$ week")
+    fig.tight_layout()
+    return fig
+
+
+def plot_poi_week_over_time(pois_weekly: pl.DataFrame) -> Figure:
+    def plot_lines(ax, df, cols, labels):
+        for i, (c, lab) in enumerate(zip(cols, labels)):
+            ax.plot(df["DATE_RANGE_START"], df[c], color=f"C{i}", label=lab)
+        if len(cols) > 1:
+            ax.legend(frameon=False)
+        ax.grid(alpha=0.15)
+
+    fig, axes = plt.subplots(2, 3, figsize=(12, 5), sharex=True)
+    df = (
+        pois_weekly.group_by("DATE_RANGE_START")
+        .agg(
+            pl.col("ID_STORE").n_unique().alias("NUM_POIS"),
+            pl.col("NUM_HOME_GROUPS").is_not_null().sum().alias("NUM_POIS_WITH_HOME"),
+            pl.col("VISITORS_FROM_CBGS").sum().alias("VISITORS_FROM_CBGS"),
+            pl.col("VISITOR_COUNTS").sum().alias("VISITOR_COUNTS"),
+            pl.col("VISITORS_FROM_CBGS").median().alias("MEDIAN_VISITS_FROM_CBGS"),
+            pl.col("DISTANCE_FROM_HOME").mean().alias("MEAN_DISTANCE_FROM_HOME"),
+            pl.col("DISTANCE_FROM_CBGS").mean().alias("MEAN_DISTANCE_FROM_CBGS"),
+            pl.col("SEGREGATION").mean().alias("MEAN_SEGREGATION"),
+            (
+                (pl.col("SEGREGATION") * pl.col("VISITORS_FROM_CBGS")).sum()
+                / pl.col("VISITORS_FROM_CBGS").sum()
+            ).alias("W_MEAN_SEGREGATION"),
+            pl.col(
+                [
+                    "AVG_TMEAN",
+                    "AVG_TMIN",
+                    "AVG_TMAX",
+                    "AVG_TMEAN_ANOM",
+                    "AVG_TMIN_ANOM",
+                    "AVG_TMAX_ANOM",
+                ]
+            ).mean(),
+        )
+        .sort("DATE_RANGE_START")
+    )
+
+    plot_lines(axes[0, 0], df, ["NUM_POIS"], ["NUM_POIS"])
+    axes[0, 0].set_title("#POIs")
+    plot_lines(
+        axes[0, 1],
+        df,
+        ["VISITOR_COUNTS", "VISITORS_FROM_CBGS"],
+        ["SafeGraph", "Visits"],
+    )
+    axes[0, 1].set_title("Mean visitors")
+    plot_lines(
+        axes[1, 0],
+        df,
+        ["MEAN_DISTANCE_FROM_HOME", "MEAN_DISTANCE_FROM_CBGS"],
+        ["SafeGraph", "Visits"],
+    )
+    axes[1, 0].set_title("Mean distance")
+    plot_lines(
+        axes[1, 1],
+        df,
+        ["MEAN_SEGREGATION", "W_MEAN_SEGREGATION"],
+        ["Unweighted", "Weighted"],
+    )
+    axes[1, 1].set_title("Mean segregation")
+
+    plot_lines(
+        axes[0, 2], df, ["AVG_TMEAN", "AVG_TMIN", "AVG_TMAX"], ["TMEAN", "TMIN", "TMAX"]
+    )
+    axes[0, 2].set_title("Mean temperature")
+    plot_lines(
+        axes[1, 2],
+        df,
+        ["AVG_TMEAN_ANOM", "AVG_TMIN_ANOM", "AVG_TMAX_ANOM"],
+        ["TMEAN", "TMIN", "TMAX"],
+    )
+    axes[1, 2].set_title("Mean temperature anomaly")
+
+    sns.despine(fig=fig)
+    fig.suptitle(r"Aggregate POI over time")
+    fig.tight_layout()
+
+    return fig
