@@ -1,3 +1,4 @@
+from collections.abc import Sequence
 from pathlib import Path
 
 import matplotlib.pyplot as plt
@@ -14,45 +15,32 @@ pl.Config.set_engine_affinity("streaming")
 
 type FilterType = pl.Expr | tuple[pl.Expr, ...]
 
+SEASONS: dict[str, set[int]] = {"Summer": {6, 7, 8}, "Winter": {1, 2, 12}}
+MODEL_COLS = ["ID_STORE", "DATE_RANGE_START", "TBIN", "CELL_ID"]
+
 
 @cache.cache
-def load_data():
-    # load and prepare data
+def load_data() -> pl.DataFrame:
     with db.get_con(DB_PATH, read_only=True) as con:
         pois_dim = data.load_pois(con)
         poi_visits_weekly = data.load_weekly_poi_visits(con)
         poi_segregation_weekly = data.load_weekly_poi_segregation(con)
 
-    pois_weekly = pois_dim.join(poi_visits_weekly, on="ID_STORE").join(
+    return pois_dim.join(poi_visits_weekly, on="ID_STORE").join(
         poi_segregation_weekly,
         on=["ID_STORE", "DATE_RANGE_START", "DATE_RANGE_END"],
         how="left",
     )
-    return pois_weekly
 
 
-def run(
-    pois_weekly: pl.DataFrame, f: FilterType, exog: str, outcome: str, figure_path: Path
-):
-    figure_path.mkdir(exist_ok=True)
-    pois_weekly = pois_weekly.filter(f)
-
-    # plot POI x week distributions
-    fig = plotting.descriptive.plot_poi_week_distributions(pois_weekly)
-    fig.savefig(figure_path / "poi-week-distributions.png")
-    # plot POI aggregates over time
-    fig = plotting.descriptive.plot_poi_week_over_time(pois_weekly)
-    fig.savefig(figure_path / "poi-week-over-time.png")
-    # plot POI x week metric relationships
-    fig = plotting.descriptive.plot_poi_relations(pois_weekly)
-    fig.savefig(figure_path / "poi-week-relations.png")
-
+def get_bins(exog: str) -> tuple[Sequence[float], list[str], str]:
+    """Return (interior breakpoints, labels, base bin) for the exogenous variable."""
     if exog.endswith("ANOM"):
-        bins = [-float("inf"), -4, -2, -1, 1, 2, 4, float("inf")]
+        breaks = [-4, -2, -1, 1, 2, 4]
         labels = ["<-4", "-4,-2", "-2,-1", "-1,1", "1,2", "2,4", "4+"]
         base_bin = "-1,1"
     else:
-        bins = [-float("inf"), 0, 5, 10, 15, 20, 25, 30, 35, float("inf")]
+        breaks = [0, 5, 10, 15, 20, 25, 30, 35]
         labels = [
             "<0",
             "0-5",
@@ -65,60 +53,81 @@ def run(
             "35+",
         ]
         base_bin = "15-20"
+    return breaks, labels, base_bin
 
+
+def fit_binned(df: pl.DataFrame, outcome: str, base_bin: str):
+    return pf.feols(  # pyright: ignore[reportCallIssue]
+        f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
+        data=df.select(*MODEL_COLS[:2], outcome, *MODEL_COLS[2:]),
+        vcov={"CRV1": "ID_STORE + CELL_ID"},
+    )
+
+
+def run(
+    pois_weekly: pl.DataFrame,
+    f: FilterType,
+    exog: str,
+    outcome: str,
+    figure_path: Path,
+    filter_name: str,
+) -> None:
+    # one output folder per filter so runs don't overwrite each other
+    out = figure_path / filter_name
+    (out / "models").mkdir(parents=True, exist_ok=True)
+
+    pois_weekly = pois_weekly.filter(f)
+    if pois_weekly.is_empty():
+        print(f"[{filter_name}] no rows after filtering, skipping")
+        return
+
+    # descriptive plots
+    for fn, name in [
+        (plotting.descriptive.plot_poi_week_distributions, "poi-week-distributions"),
+        (plotting.descriptive.plot_poi_week_over_time, "poi-week-over-time"),
+        (plotting.descriptive.plot_poi_relations, "poi-week-relations"),
+    ]:
+        fig = fn(pois_weekly)
+        fig.savefig(out / f"{name}.png", bbox_inches="tight")
+        plt.close(fig)
+
+    # temperature bins
+    breaks, labels, base_bin = get_bins(exog)
     pois_weekly = pois_weekly.with_columns(
-        pl.col(exog).bin_intervals(bins[1:-1], labels=labels).alias("TBIN")
+        pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
     )
 
-    # plot tbin distribution
-    fig = plotting.models.plot_tbin_distribution(
-        pois_weekly, labels, {"Summer": {6, 7, 8}, "Winter": {1, 2, 12}}
-    )
-    fig.savefig(figure_path / "tbin-distribution.png")
+    fig = plotting.models.plot_tbin_distribution(pois_weekly, labels, SEASONS)
+    fig.savefig(out / "tbin-distribution.png", bbox_inches="tight")
+    plt.close(fig)
 
-    # binned model
-    model_bins = pf.feols(
-        f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
-        data=pois_weekly.select(
-            "ID_STORE", "DATE_RANGE_START", outcome, "TBIN", "CELL_ID"
-        ),
-        vcov={"CRV1": "ID_STORE + CELL_ID"},
-    )
-    model_bins.summary()
+    # models: all rows + each season
+    model_all = fit_binned(pois_weekly, outcome, base_bin)
+    model_all.summary()
 
-    # SUMMER
-    months = {6, 7, 8}
-    model_summer = pf.feols(
-        f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
-        data=pois_weekly.select(
-            "ID_STORE", "DATE_RANGE_START", outcome, "TBIN", "CELL_ID"
-        ).filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
-        vcov={"CRV1": "ID_STORE + CELL_ID"},
-    )
+    seasonal = {
+        season: fit_binned(
+            pois_weekly.filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
+            outcome,
+            base_bin,
+        )
+        for season, months in SEASONS.items()
+    }
 
-    # WINTER
-    months = {1, 2, 12}
-    model_winter = pf.feols(
-        f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
-        data=pois_weekly.select(
-            "ID_STORE", "DATE_RANGE_START", outcome, "TBIN", "CELL_ID"
-        ).filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
-        vcov={"CRV1": "ID_STORE + CELL_ID"},
-    )
-
+    # coefficient plot
     fig, ax = plt.subplots()
-    plotting.models.plot_model(
-        model_summer, labels, base_bin, ax, label="Summer", offset=-0.15
-    )
-    plotting.models.plot_model(
-        model_winter, labels, base_bin, ax, label="Winter", offset=0.15
-    )
-    plotting.models.plot_model(model_bins, labels, base_bin, ax, label="All", offset=0)
+    offsets = {"Summer": -0.15, "Winter": 0.15}
+    for season, model in seasonal.items():
+        plotting.models.plot_model(
+            model, labels, base_bin, ax, label=season, offset=offsets[season]
+        )
+    plotting.models.plot_model(model_all, labels, base_bin, ax, label="All", offset=0)
     ax.legend(frameon=False)
-    ax.set_title(f"Fixed effect coef for\n{outcome} ~ {exog} | POI + WEEK")
-    model_figure_path = figure_path / "models"
-    model_figure_path.mkdir(exist_ok=True)
-    fig.savefig(model_figure_path / f"{exog}~{outcome}-model-{str(f)}.png")
+    ax.set_title(
+        f"Fixed effect coef for\n{outcome} ~ {exog} | POI + WEEK\n({filter_name})"
+    )
+    fig.savefig(out / "models" / f"{exog}~{outcome}-model.png", bbox_inches="tight")
+    plt.close(fig)
 
 
 if __name__ == "__main__":
@@ -126,33 +135,30 @@ if __name__ == "__main__":
     exog = "AVG_TMAX_ANOM"
     outcome = "DISTANCE_FROM_CBGS"
 
-    robustness_filters: list[FilterType] = [
-        pl.lit(True),  # All rows
-        (
-            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 5,
-            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 100,
-        ),
-        (
-            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 10,
-            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 200,
-        ),
-        (
-            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
-            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
-        ),
-        (
-            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
-            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 1000,
-        ),
-    ]
+    def poi_filter(min_groups: int, min_visitors: int) -> tuple[pl.Expr, ...]:
+        return (
+            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE")
+            >= min_groups,
+            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= min_visitors,
+        )
 
+    robustness_filters: dict[str, FilterType] = {
+        "all": pl.lit(True),
+        "groups5_visitors100": poi_filter(5, 100),
+        "groups10_visitors200": poi_filter(10, 200),
+        "groups20_visitors400": poi_filter(20, 400),
+        "groups20_visitors1000": poi_filter(20, 1000),
+    }
+
+    figure_path.mkdir(parents=True, exist_ok=True)
     pois_weekly = load_data()
 
-    for f in robustness_filters:
+    for name, f in robustness_filters.items():
         run(
             pois_weekly=pois_weekly,
             f=f,
             exog=exog,
             outcome=outcome,
             figure_path=figure_path,
+            filter_name=name,
         )
