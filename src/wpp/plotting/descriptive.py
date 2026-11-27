@@ -7,6 +7,7 @@ import polars as pl
 import seaborn as sns
 from matplotlib.colors import LogNorm
 from matplotlib.figure import Figure
+from scipy.stats import spearmanr
 
 from wpp.config import PALETTE
 from wpp.utils import project_root
@@ -446,7 +447,12 @@ def plot_poi_relations(pois: pl.DataFrame) -> Figure:
             return np.logspace(np.log10(lo), np.log10(hi), n)
         return np.linspace(lo, hi, n)
 
-    # Pass 1: compute every histogram
+    def fmt_p(p: float) -> str:
+        if p == 0 or p < 1e-3:
+            return "p < 0.001"
+        return f"p = {p:.3f}"
+
+    # Pass 1: compute every histogram and correlation
     hists = []
     for c1, c2 in col_pairs:
         sub = df.select(c1, c2).drop_nulls()
@@ -457,19 +463,30 @@ def plot_poi_relations(pois: pl.DataFrame) -> Figure:
                 sub = sub.filter(pl.col(c) > 0)
 
         x, y = sub[c1].to_numpy(), sub[c2].to_numpy()
+        rho, p = spearmanr(x, y)
         h, xe, ye = np.histogram2d(x, y, bins=[make_bins(x, c1), make_bins(y, c2)])
-        hists.append((h, xe, ye))
+        hists.append((h, xe, ye, rho, p, len(x)))
 
     # One shared color scale across all panels
-    vmax = max(h.max() for h, _, _ in hists)
+    vmax = max(h.max() for h, *_ in hists)
     norm = LogNorm(vmin=1, vmax=vmax)
 
     # Pass 2: draw
     mesh = None
-    for ax, (c1, c2), (h, xe, ye) in zip(axes, col_pairs, hists):
+    for ax, (c1, c2), (h, xe, ye, rho, p, n) in zip(axes, col_pairs, hists):
         h = np.where(h > 0, h, np.nan)  # hide empty cells
         mesh = ax.pcolormesh(xe, ye, h.T, norm=norm)
         ax.set(xlabel=c1, ylabel=c2, xscale=scale(c1), yscale=scale(c2))
+        ax.text(
+            0.04,
+            0.96,
+            f"ρ = {rho:.2f}\n{fmt_p(p)}\nn = {n:,}",
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=8,
+            bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.8),
+        )
 
     assert mesh, r"Mesh not defined, idk why ¯\_(ツ)_/¯"
 
