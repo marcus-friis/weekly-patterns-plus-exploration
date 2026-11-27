@@ -109,7 +109,7 @@ def load_weekly_poi_segregation(con: DuckDBPyConnection) -> pl.DataFrame:
         v.DATE_RANGE_START,
         v.DATE_RANGE_END,
         bg.INCOME_GROUP,
-        SUM(v.VISITOR_COUNTS) AS VISITS_FROM_CBGS,
+        SUM(v.VISITOR_COUNTS) AS VISITORS_FROM_CBGS,
         SUM(v.DIST * v.VISITOR_COUNTS) / SUM(v.VISITOR_COUNTS) AS DISTANCE_FROM_CBGS,
         COUNT(DISTINCT v.HOME_GEOID) AS NUM_HOME_GROUPS
     FROM block_group_visits_enhanced v
@@ -126,8 +126,8 @@ def load_weekly_poi_segregation(con: DuckDBPyConnection) -> pl.DataFrame:
         "ID_STORE", "DATE_RANGE_START"
     ).agg(
         (
-            (pl.col("DISTANCE_FROM_CBGS") * pl.col("VISITS_FROM_CBGS")).sum()
-            / pl.col("VISITS_FROM_CBGS").sum()
+            (pl.col("DISTANCE_FROM_CBGS") * pl.col("VISITORS_FROM_CBGS")).sum()
+            / pl.col("VISITORS_FROM_CBGS").sum()
         ).alias("DISTANCE_FROM_CBGS"),
         pl.col("NUM_HOME_GROUPS").sum().alias("NUM_HOME_GROUPS"),
     )
@@ -137,20 +137,20 @@ def load_weekly_poi_segregation(con: DuckDBPyConnection) -> pl.DataFrame:
         .pivot(
             "INCOME_GROUP",
             index=["ID_STORE", "DATE_RANGE_START", "DATE_RANGE_END"],
-            values="VISITS_FROM_CBGS",
+            values="VISITORS_FROM_CBGS",
             column_naming="combine",
         )
         .fill_null(0)
         .with_columns(
-            pl.sum_horizontal(pl.selectors.starts_with("VISITS_FROM_CBGS_")).alias(
-                "VISITS_FROM_CBGS"
+            pl.sum_horizontal(pl.selectors.starts_with("VISITORS_FROM_CBGS_")).alias(
+                "VISITORS_FROM_CBGS"
             )
         )
         .with_columns(
             (
-                pl.selectors.starts_with("VISITS_FROM_CBGS_").cast(pl.Float64)
-                / pl.col("VISITS_FROM_CBGS").replace(0, None)
-            ).name.replace("VISITS_FROM_CBGS_", "TAU_")
+                pl.selectors.starts_with("VISITORS_FROM_CBGS_").cast(pl.Float64)
+                / pl.col("VISITORS_FROM_CBGS").replace(0, None)
+            ).name.replace("VISITORS_FROM_CBGS_", "TAU_")
         )
         .with_columns(
             (
@@ -158,7 +158,7 @@ def load_weekly_poi_segregation(con: DuckDBPyConnection) -> pl.DataFrame:
                 * pl.sum_horizontal((pl.selectors.starts_with("TAU_") - 0.25).abs())
             ).alias("SEGREGATION")
         )
-        .filter(pl.col("VISITS_FROM_CBGS") > 0)
+        .filter(pl.col("VISITORS_FROM_CBGS") > 0)
         .join(poi_summary_weekly, on=["ID_STORE", "DATE_RANGE_START"], how="left")
     )
     return poi_segregation_weekly
