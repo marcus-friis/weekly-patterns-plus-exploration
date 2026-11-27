@@ -26,6 +26,7 @@ dependencies = [
     "statsmodels>=0.15.0",
     "tqdm>=4.70.1",
     "typer>=0.27.2",
+    "typst>=0.15.2",
 ]
 
 [tool.uv]
