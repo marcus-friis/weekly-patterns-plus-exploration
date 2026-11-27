@@ -1,3 +1,3 @@
-from . import analysis, descriptive
+from . import analysis, descriptive, models
 
-__all__ = ["analysis", "descriptive"]
+__all__ = ["analysis", "descriptive", "models"]
