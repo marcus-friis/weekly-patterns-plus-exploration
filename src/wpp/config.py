@@ -2,6 +2,7 @@ from wpp.utils import project_root
 
 ROOT = project_root()
 DB_PATH = ROOT / "wpp.duckdb"
+FIGURE_PATH = ROOT / "xdfiguresxd"
 
 LABEL_CATEGORIES = {
     "Restaurants",

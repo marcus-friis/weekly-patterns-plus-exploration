@@ -7,10 +7,9 @@ import pyfixest as pf
 import seaborn as sns
 
 from wpp import cache, data, db, plotting
-from wpp.config import DB_PATH, ROOT
+from wpp.config import DB_PATH, FIGURE_PATH
 
 sns.set_theme(style="ticks")
-pl.Config.set_engine_affinity("streaming")
 
 
 type FilterType = pl.Expr | tuple[pl.Expr, ...]
@@ -59,7 +58,7 @@ def get_bins(exog: str) -> tuple[Sequence[float], list[str], str]:
 def fit_binned(df: pl.DataFrame, outcome: str, base_bin: str):
     return pf.feols(  # pyright: ignore[reportCallIssue]
         f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
-        data=df.select(*MODEL_COLS[:2], outcome, *MODEL_COLS[2:]),
+        data=df.select(*MODEL_COLS, outcome),
         vcov={"CRV1": "ID_STORE + CELL_ID"},
     )
 
@@ -151,7 +150,7 @@ def run_model(
 
 
 if __name__ == "__main__":
-    figure_path = ROOT / "xdfiguresxd"
+    figure_path = FIGURE_PATH
     exogs = ["AVG_TMAX_ANOM", "AVG_TMAX"]
     outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION"]
 
@@ -162,7 +161,7 @@ if __name__ == "__main__":
             pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= min_visitors,
         )
 
-    robustness_filters: dict[str, FilterType] = {
+    filters: dict[str, FilterType] = {
         "all": pl.lit(True),
         "groups5_visitors100": poi_filter(5, 100),
         "groups10_visitors200": poi_filter(10, 200),
@@ -173,7 +172,7 @@ if __name__ == "__main__":
     figure_path.mkdir(parents=True, exist_ok=True)
     pois_weekly = load_data()
 
-    for name, f in robustness_filters.items():
+    for name, f in filters.items():
         run(
             pois_weekly=pois_weekly,
             f=f,
