@@ -53,6 +53,11 @@ def parse_brands(col: str) -> pl.Expr:
     )
 
 
+def parse_visits_by_day(col: str) -> pl.Expr:
+    """Parse a "[1, 2, ..., 7]" string into Array(Int64, 7)."""
+    return pl.col(col).str.json_decode(pl.List(pl.Int64)).list.to_array(7).alias(col)
+
+
 if __name__ == "__main__":
     data_path = DATA_DIR / "ny-weekly-patterns-plus"
     lf = data.load_weekly_patterns_plus_parquet(data_path)
@@ -85,6 +90,7 @@ if __name__ == "__main__":
         "VISITOR_HOME_CBGS",
         "VISITOR_HOME_AGGREGATION",
         "RELATED_SAME_DAY_BRAND",
+        "VISITS_BY_DAY",
     ]
 
     # msa_set = {35620, 33100, 40140}
@@ -94,25 +100,16 @@ if __name__ == "__main__":
         lf.filter(pl.col("MSA_CODE").is_in(msa_set))
         .filter(
             pl.col("DATE_RANGE_START").is_between(
-                dt.date(2017, 1, 1), dt.date(2019, 12, 31)
+                # dt.date(2017, 1, 1), dt.date(2019, 12, 31)
+                dt.date(2017, 1, 1),
+                dt.date(2017, 12, 31),
             )
         )
-        .with_columns(
-            pl.col("VISITOR_HOME_CBGS")
-            .str.extract_all(r"\d+\":")
-            .list.len()
-            .alias("VISITOR_NUM_HOMES"),
-            pl.col("VISITOR_HOME_CBGS")
-            .str.extract_all(r":\s*(-?\d+)")
-            .list.eval(pl.element().str.extract(r"(-?\d+)").cast(pl.Int64))
-            .list.sum()
-            .alias("VISITOR_HOME_CBGS_SUM"),
-        )
-        .with_columns(pl.len().over("ID_STORE").alias("NUM_POI_WEEKS"))
         .with_columns(
             parse_pairs("VISITOR_HOME_CBGS", "cbg", "visitors"),
             parse_pairs("VISITOR_HOME_AGGREGATION", "ct", "visitors"),
             parse_brands("RELATED_SAME_DAY_BRAND"),
+            parse_visits_by_day("VISITS_BY_DAY"),
         )
     )
 
