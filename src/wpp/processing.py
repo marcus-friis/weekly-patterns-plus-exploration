@@ -100,9 +100,7 @@ if __name__ == "__main__":
         lf.filter(pl.col("MSA_CODE").is_in(msa_set))
         .filter(
             pl.col("DATE_RANGE_START").is_between(
-                # dt.date(2017, 1, 1), dt.date(2019, 12, 31)
-                dt.date(2017, 1, 1),
-                dt.date(2017, 12, 31),
+                dt.date(2017, 1, 1), dt.date(2019, 12, 31)
             )
         )
         .with_columns(
