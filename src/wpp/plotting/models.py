@@ -18,7 +18,7 @@ def plot_model(
         np.arange(len(labels)) + offset,
         t["Estimate"],
         yerr=[t["Estimate"] - t["2.5%"], t["97.5%"] - t["Estimate"]],
-        fmt="o-",
+        fmt="o",
         ms=3,
         capsize=2,
         label=label,
