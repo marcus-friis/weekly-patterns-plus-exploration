@@ -1,4 +1,5 @@
 import contextily as cx
+from geopandas import gpd
 import matplotlib as mpl
 import matplotlib.pyplot as plt
 import numpy as np
@@ -170,4 +171,15 @@ def plot_cbg_network(
     ax.set_axis_off()
 
     fig.tight_layout()
+    return fig
+
+
+def plot_cbg_boundaries(cbgs: pl.DataFrame) -> Figure:
+    fig, ax = plt.subplots()
+
+    attrs = cbgs.drop("GEOM").to_pandas()
+    geom = gpd.GeoSeries.from_wkb(cbgs["GEOM"].to_list(), crs="EPSG:4326")
+    gdf = gpd.GeoDataFrame(attrs, geometry=geom)
+
+    gdf.boundary.plot(ax=ax)
     return fig
