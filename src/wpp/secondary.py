@@ -6,8 +6,7 @@ import polars as pl
 import pyfixest as pf
 import seaborn as sns
 
-from wpp import cache, data, db, plotting
-from wpp.config import DB_PATH, FIGURE_PATH
+from wpp import cache, config, data, db, plotting
 
 sns.set_theme(style="ticks")
 
@@ -19,15 +18,39 @@ MODEL_COLS = ["ID_STORE", "DATE_RANGE_START", "TBIN", "CELL_ID"]
 
 
 @cache.cache
-def load_data() -> pl.DataFrame:
-    with db.get_con(DB_PATH, read_only=True) as con:
-        pois_dim = data.load_pois(con)
-        poi_visits_weekly = data.load_weekly_poi_visits(con)
-        poi_segregation_weekly = data.load_weekly_poi_segregation(con)
+def load_pois_weekly() -> pl.DataFrame:
+    with db.get_con(config.DB_PATH, read_only=True) as con:
+        pois_dim = data.pois.load_pois(con)
+        poi_visits_weekly = data.pois.load_weekly_poi_visits(con)
+        poi_segregation_weekly = data.pois.load_weekly_poi_segregation(con)
 
     return pois_dim.join(poi_visits_weekly, on="ID_STORE").join(
         poi_segregation_weekly,
         on=["ID_STORE", "DATE_RANGE_START", "DATE_RANGE_END"],
+        how="left",
+    )
+
+
+@cache.cache
+def load_cbgs_weekly() -> pl.DataFrame:
+    with db.get_con(
+        config.DB_PATH,
+        read_only=True,
+    ) as con:
+        cbgs_dim = data.cbgs.load_cbgs(con)
+        cbg_visits = data.cbgs.load_weekly_cbg_visits(con)
+        cbg_segregation = data.cbgs.load_weekly_cbg_segregation(con)
+
+    return cbgs_dim.join(
+        cbg_visits,
+        on="GEOID",
+    ).join(
+        cbg_segregation,
+        on=[
+            "GEOID",
+            "DATE_RANGE_START",
+            "DATE_RANGE_END",
+        ],
         how="left",
     )
 
@@ -152,8 +175,89 @@ def run_model(
     plt.close(fig)
 
 
+def plot_cbgs(
+    cbgs_weekly: pl.DataFrame,
+    figure_path: Path,
+) -> None:
+    out = figure_path / "cbgs"
+    out.mkdir(parents=True, exist_ok=True)
+
+    for fn, name in [
+        (
+            plotting.descriptive.plot_cbgs_weekly,
+            "cbg-week-over-time",
+        ),
+        (
+            plotting.descriptive.plot_cbg_week_distributions,
+            "cbg-week-distributions",
+        ),
+    ]:
+        fig = fn(cbgs_weekly)
+        fig.savefig(
+            out / f"{name}.png",
+            bbox_inches="tight",
+        )
+        plt.close(fig)
+
+    distributions = [
+        (
+            "VISITOR_COUNTS",
+            "Outbound visitors",
+            True,
+            "weekly-visitors",
+        ),
+        (
+            "DISTANCE_FROM_CBG",
+            "Distance traveled (m)",
+            True,
+            "weekly-distance",
+        ),
+        (
+            "NUM_DESTINATIONS",
+            "Number of destination CBGs",
+            True,
+            "weekly-destinations",
+        ),
+        (
+            "SEGREGATION",
+            "Experienced segregation",
+            False,
+            "weekly-experienced-segregation",
+        ),
+    ]
+
+    for column, ylabel, log_scale, name in distributions:
+        fig = plotting.descriptive.plot_weekly_distribution(
+            cbgs_weekly,
+            column,
+            ylabel=ylabel,
+            log_scale=log_scale,
+        )
+
+        fig.savefig(
+            out / f"{name}.png",
+            bbox_inches="tight",
+        )
+        plt.close(fig)
+
+
 if __name__ == "__main__":
-    figure_path = FIGURE_PATH
+    figure_path = config.FIGURE_PATH
+
+    # CBG analysis
+    cbgs_weekly = load_cbgs_weekly()
+    print(cbgs_weekly)
+
+    plot_cbgs(
+        cbgs_weekly=cbgs_weekly,
+        figure_path=figure_path,
+    )
+
+    import sys
+
+    sys.exit(1)
+
+    # POI analysis
     exogs = ["AVG_TMAX_ANOM", "AVG_TMAX"]
     outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION", "VISITOR_COUNTS"]
 
@@ -173,10 +277,7 @@ if __name__ == "__main__":
     }
 
     figure_path.mkdir(parents=True, exist_ok=True)
-    pois_weekly = load_data()
-    # with db.get_con() as con:
-    #     cbg_visits = data.load_weekly_cbg_visits(con)
-    #     cbg_segregation = data.load_weekly_cbg_segregation(con)
+    pois_weekly = load_pois_weekly()
 
     for name, f in filters.items():
         run(

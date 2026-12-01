@@ -494,3 +494,186 @@ def plot_poi_relations(pois: pl.DataFrame) -> Figure:
     fig.suptitle("Metric relationships")
     sns.despine(fig)
     return fig
+
+
+def plot_cbgs_weekly(cbgs_weekly: pl.DataFrame) -> Figure:
+    """Plot CBG coverage and mean outbound mobility metrics by week."""
+
+    _require_columns(
+        cbgs_weekly,
+        [
+            "DATE_RANGE_START",
+            "GEOID",
+            "VISITOR_COUNTS",
+            "DISTANCE_FROM_CBG",
+            "NUM_DESTINATIONS",
+            "SEGREGATION",
+        ],
+    )
+
+    agg = (
+        cbgs_weekly.group_by("DATE_RANGE_START")
+        .agg(
+            pl.len().alias("NUM_ROWS"),
+            pl.col("GEOID").n_unique().alias("NUM_CBGS"),
+            pl.col("VISITOR_COUNTS").sum().alias("VISITOR_COUNTS"),
+            pl.col("VISITOR_COUNTS").median().alias("MEDIAN_VISITOR_COUNTS"),
+            pl.col("DISTANCE_FROM_CBG").mean().alias("MEAN_DISTANCE"),
+            pl.col("NUM_DESTINATIONS").mean().alias("MEAN_NUM_DESTINATIONS"),
+            pl.col("SEGREGATION").mean().alias("MEAN_EXPERIENCED_SEGREGATION"),
+            (
+                (pl.col("SEGREGATION") * pl.col("VISITOR_COUNTS")).sum()
+                / pl.col("VISITOR_COUNTS").sum()
+            ).alias("WEIGHTED_EXPERIENCED_SEGREGATION"),
+        )
+        .sort("DATE_RANGE_START")
+    )
+
+    fig, axes = plt.subplots(
+        4,
+        2,
+        figsize=(12, 12),
+        sharex=True,
+        constrained_layout=True,
+    )
+
+    plots = [
+        ("NUM_ROWS", "Rows"),
+        ("NUM_CBGS", "Unique CBGs"),
+        ("VISITOR_COUNTS", "Total outbound visitors"),
+        ("MEDIAN_VISITOR_COUNTS", "Median visitors per CBG"),
+        ("MEAN_DISTANCE", "Mean distance"),
+        ("MEAN_NUM_DESTINATIONS", "Mean destinations"),
+        (
+            "MEAN_EXPERIENCED_SEGREGATION",
+            "Mean experienced segregation",
+        ),
+        (
+            "WEIGHTED_EXPERIENCED_SEGREGATION",
+            "Visitor-weighted experienced segregation",
+        ),
+    ]
+
+    for ax, (column, title) in zip(axes.flat, plots):
+        ax.plot(
+            agg["DATE_RANGE_START"],
+            agg[column],
+        )
+        ax.set_title(title)
+        ax.grid(alpha=0.15)
+
+    axes[2, 0].set_ylabel("Distance (m)")
+    axes[2, 1].set_ylabel("Destination CBGs")
+    axes[3, 0].set_ylabel("Segregation")
+    axes[3, 1].set_ylabel("Segregation")
+
+    fig.suptitle("Aggregate CBG mobility over time")
+
+    sns.despine(fig=fig)
+
+    return fig
+
+
+def plot_cbg_week_distributions(cbgs_weekly: pl.DataFrame) -> Figure:
+    """Plot distributions of weekly outbound CBG mobility metrics."""
+
+    _require_columns(
+        cbgs_weekly,
+        [
+            "VISITOR_COUNTS",
+            "DISTANCE_FROM_CBG",
+            "NUM_DESTINATIONS",
+            "SEGREGATION",
+        ],
+    )
+
+    def draw_hist(
+        ax,
+        column: str,
+        title: str,
+        xlabel: str,
+        *,
+        log_x: bool = False,
+        log_y: bool = False,
+        bins: int = 30,
+    ) -> None:
+        values = cbgs_weekly[column].cast(pl.Float64).drop_nulls().to_numpy()
+
+        values = values[np.isfinite(values)]
+
+        if log_x:
+            values = values[values > 0]
+
+        if len(values) == 0:
+            ax.set_title(title)
+            return
+
+        if log_x:
+            edges = np.geomspace(
+                values.min(),
+                values.max(),
+                bins + 1,
+            )
+            ax.set_xscale("log")
+        else:
+            edges = np.linspace(
+                values.min(),
+                values.max(),
+                bins + 1,
+            )
+
+        ax.hist(values, bins=edges, alpha=0.7)
+
+        if log_y:
+            ax.set_yscale("log")
+
+        ax.set_title(title)
+        ax.set_xlabel(xlabel)
+        ax.set_ylabel("Count")
+
+    fig, axes = plt.subplots(
+        2,
+        2,
+        figsize=(10, 7),
+        constrained_layout=True,
+    )
+
+    draw_hist(
+        axes[0, 0],
+        "VISITOR_COUNTS",
+        "Outbound visitors",
+        "Visitors per CBG-week",
+        log_x=True,
+        log_y=True,
+    )
+
+    draw_hist(
+        axes[0, 1],
+        "DISTANCE_FROM_CBG",
+        "Distance traveled",
+        "Visitor-weighted distance (m)",
+        log_x=True,
+        log_y=True,
+    )
+
+    draw_hist(
+        axes[1, 0],
+        "NUM_DESTINATIONS",
+        "Destinations visited",
+        "Distinct destination CBGs",
+        log_x=True,
+        log_y=True,
+    )
+
+    draw_hist(
+        axes[1, 1],
+        "SEGREGATION",
+        "Experienced segregation",
+        "Segregation index",
+    )
+
+    fig.suptitle(r"Distributions per CBG $\times$ week")
+
+    sns.despine(fig=fig)
+
+    return fig
