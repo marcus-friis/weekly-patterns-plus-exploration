@@ -58,8 +58,11 @@ def get_bins(exog: str) -> tuple[Sequence[float], list[str], str]:
 def fit_binned(df: pl.DataFrame, outcome: str, base_bin: str):
     return pf.feols(  # pyright: ignore[reportCallIssue]
         f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
-        data=df.select(*MODEL_COLS, outcome),
+        data=df.select(*MODEL_COLS, outcome)
+        .drop_nulls()
+        .with_columns(pl.col(outcome).cast(pl.Float64)),
         vcov={"CRV1": "ID_STORE + CELL_ID"},
+        lean=True,
     )
 
 
@@ -152,7 +155,7 @@ def run_model(
 if __name__ == "__main__":
     figure_path = FIGURE_PATH
     exogs = ["AVG_TMAX_ANOM", "AVG_TMAX"]
-    outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION"]
+    outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION", "VISITOR_COUNTS"]
 
     def poi_filter(min_groups: int, min_visitors: int) -> tuple[pl.Expr, ...]:
         return (
@@ -180,4 +183,5 @@ if __name__ == "__main__":
             outcomes=outcomes,
             figure_path=figure_path,
             filter_name=name,
+            plot_descriptive=True,
         )
