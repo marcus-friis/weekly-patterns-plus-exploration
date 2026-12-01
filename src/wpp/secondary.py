@@ -174,6 +174,9 @@ if __name__ == "__main__":
 
     figure_path.mkdir(parents=True, exist_ok=True)
     pois_weekly = load_data()
+    # with db.get_con() as con:
+    #     cbg_visits = data.load_weekly_cbg_visits(con)
+    #     cbg_segregation = data.load_weekly_cbg_segregation(con)
 
     for name, f in filters.items():
         run(
