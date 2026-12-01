@@ -14,6 +14,22 @@ def load_weekly_patterns_plus_parquet(dir_path: Path | str) -> pl.LazyFrame:
     return lf
 
 
+def load_cbgs(con: DuckDBPyConnection) -> pl.DataFrame:
+    return con.sql("""
+    SELECT
+        GEOID,
+        CBSAFP,
+        CBSA_NAME,
+        MEDIAN_HH_INCOME,
+        NTILE(4) OVER (
+            PARTITION BY CBSAFP
+            ORDER BY MEDIAN_HH_INCOME
+        ) AS INCOME_GROUP,
+        GEOM
+    FROM block_groups_cbsa
+    """).pl()
+
+
 @cache
 def load_pois(con: DuckDBPyConnection) -> pl.DataFrame:
     query = """
@@ -162,6 +178,61 @@ def load_weekly_poi_segregation(con: DuckDBPyConnection) -> pl.DataFrame:
         .join(poi_summary_weekly, on=["ID_STORE", "DATE_RANGE_START"], how="left")
     )
     return poi_segregation_weekly
+
+
+@cache
+def load_weekly_od_flows(con: DuckDBPyConnection) -> pl.DataFrame:
+    od = con.sql("""
+        WITH store_flows AS (
+            -- Aggregate visits before joining to POIs
+            SELECT
+                DATE_RANGE_START, DATE_RANGE_END,
+                HOME_GEOID,
+                ID_STORE,
+                SUM(VISITOR_COUNTS) AS VISITOR_COUNTS,
+                SUM(DIST * VISITOR_COUNTS) / SUM(VISITOR_COUNTS) AS DISTANCE_FROM_CBGS
+            FROM block_group_visits_enhanced
+            GROUP BY DATE_RANGE_START, DATE_RANGE_END, HOME_GEOID, ID_STORE
+        ),
+
+        od AS (
+            -- Aggregate store-level flows to CBG-level flows
+            SELECT
+                DATE_RANGE_START, DATE_RANGE_END,
+                sf.HOME_GEOID, p.POI_GEOID,
+                SUM(sf.VISITOR_COUNTS) AS VISITOR_COUNTS,
+                SUM(DISTANCE_FROM_CBGS * VISITOR_COUNTS) / SUM(VISITOR_COUNTS) AS DISTANCE_FROM_CBGS
+            FROM store_flows sf
+            JOIN pois p ON sf.ID_STORE = p.ID_STORE
+            GROUP BY DATE_RANGE_START, DATE_RANGE_END, sf.HOME_GEOID, p.POI_GEOID
+        ),
+
+        bg AS (
+            SELECT
+                GEOID,
+                NTILE(4) OVER (
+                    PARTITION BY CBSAFP
+                    ORDER BY MEDIAN_HH_INCOME, GEOID
+                ) AS INCOME_GROUP
+            FROM block_groups_cbsa
+            WHERE MEDIAN_HH_INCOME IS NOT NULL
+        )
+
+        SELECT
+            DATE_RANGE_START, DATE_RANGE_END,
+            od.HOME_GEOID AS HOME_GEOID,
+            od.POI_GEOID AS POI_GEOID,
+            bgh.INCOME_GROUP AS HOME_INCOME_GROUP,
+            bgp.INCOME_GROUP AS POI_INCOME_GROUP,
+            od.VISITOR_COUNTS,
+            od.DISTANCE_FROM_CBGS
+        FROM od
+        JOIN bg bgh
+            ON od.HOME_GEOID = bgh.GEOID
+        JOIN bg bgp
+            ON od.POI_GEOID = bgp.GEOID
+        """).pl()
+    return od
 
 
 # @cache
