@@ -116,24 +116,63 @@ CREATE OR REPLACE TABLE median_household_income AS
     FROM 'data/acs-5-year-median-household-income/*.parquet';
 
 CREATE OR REPLACE TABLE block_groups AS
-    WITH mhi AS (
-        SELECT GEOID, MEDIAN_HH_INCOME, MEDIAN_HH_INCOME_MOE
-        FROM median_household_income
-        WHERE YEAR_END = 2024
-    )
+WITH mhi AS (
     SELECT
-        bg.GEOID, bg.OGC_FID, bg.STATEFP, bg.COUNTYFP, bg.ALAND,
-        cc.CBSAFP, cc.CSAFP,
-        mhi.MEDIAN_HH_INCOME, mhi.MEDIAN_HH_INCOME_MOE,
-        bg.GEOM AS GEOM,
-        ST_Centroid(bg.GEOM) AS CENTROID
-    FROM block_groups_geo bg
-    LEFT JOIN cbsa_counties cc USING (STATEFP, COUNTYFP)
-    LEFT JOIN mhi USING (GEOID);
+        GEOID,
+        MEDIAN_HH_INCOME,
+        MEDIAN_HH_INCOME_MOE
+    FROM median_household_income
+    WHERE YEAR_END = 2024
+    ),
+    base AS (
+        SELECT
+            bg.GEOID,
+            bg.OGC_FID,
+            bg.STATEFP,
+            bg.COUNTYFP,
+            bg.ALAND,
+            cc.CBSAFP,
+            cc.CSAFP,
+            mhi.MEDIAN_HH_INCOME,
+            mhi.MEDIAN_HH_INCOME_MOE,
+            bg.GEOM,
+            ST_Centroid(bg.GEOM) AS CENTROID
+        FROM block_groups_geo bg
+        LEFT JOIN cbsa_counties cc USING (STATEFP, COUNTYFP)
+        LEFT JOIN mhi USING (GEOID)
+    ),
+    income_groups AS (
+        SELECT
+            GEOID,
+            NTILE(4) OVER (
+                PARTITION BY CBSAFP
+                ORDER BY MEDIAN_HH_INCOME, GEOID
+            ) AS INCOME_GROUP
+        FROM base
+        WHERE CBSAFP IS NOT NULL
+          AND MEDIAN_HH_INCOME IS NOT NULL
+    )
+SELECT
+    b.*,
+    i.INCOME_GROUP
+FROM base b
+LEFT JOIN income_groups i USING (GEOID);
 
-CREATE INDEX bg_geom_idx ON block_groups USING RTREE (geom);
+
+CREATE INDEX block_groups_geom_idx
+ON block_groups
+USING RTREE (GEOM);
+
 
 CREATE OR REPLACE VIEW block_groups_cbsa AS
-SELECT bg.*, c.CBSA_NAME, c.LSAD, c.CSA_NAME, c.POP_2025 AS CBSA_POP_2025, c.POP_RANK_IN_TYPE AS CBSA_POP_RANK
+SELECT
+    bg.*,
+    c.CBSA_NAME,
+    c.CBSA_NAME_FULL,
+    c.CBSA_TYPE,
+    c.LSAD,
+    c.CSA_NAME,
+    c.POP_2025 AS CBSA_POP_2025,
+    c.POP_RANK_IN_TYPE AS CBSA_POP_RANK
 FROM block_groups bg
 LEFT JOIN cbsa c USING (CBSAFP);

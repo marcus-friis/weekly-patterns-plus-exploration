@@ -1,16 +1,15 @@
 CREATE OR REPLACE TABLE prism_normals AS
 SELECT
-    CELL_ID,
-    EXTRACT(MONTH FROM n.date) AS MONTH,
-    EXTRACT(DAY FROM n.date) AS DAY,
-    EXTRACT(DOY FROM n.date) AS DAY_OF_YEAR,
-    EXTRACT(WEEK FROM n.date) AS WEEK_OF_YEAR,
-    tmin AS TMIN,
-    tmean AS TMEAN,
-    tmax AS TMAX
+    c.CELL_ID,
+    EXTRACT(MONTH FROM n.DATE)::INTEGER AS MONTH,
+    EXTRACT(DAY FROM n.DATE)::INTEGER AS DAY,
+    n.TMIN AS TMIN,
+    n.TMEAN AS TMEAN,
+    n.TMAX AS TMAX
 FROM read_parquet('data/prism/prism_normals/*.parquet') n
-JOIN prism_cells c ON n.ROW = c.ROW AND n.COL = C.COL
-ORDER BY DATE, CELL_ID;
+JOIN prism_cells c
+  ON n.ROW = c.ROW
+ AND n.COL = c.COL;
 
 CREATE OR REPLACE TABLE prism_t_daily AS
 WITH d AS (
