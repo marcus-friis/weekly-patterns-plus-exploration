@@ -2,14 +2,14 @@ import matplotlib.pyplot as plt
 import polars as pl
 import seaborn as sns
 from adjustText import adjust_text
+from matplotlib.figure import Figure
 from matplotlib.lines import Line2D
 from scipy.stats import spearmanr
 
-from wpp.config import LABEL_CATEGORIES, PALETTE
+from wpp.config import PALETTE
 
 
-def plot_categories(categories: pl.DataFrame):
-
+def plot_category_scatter(categories: pl.DataFrame) -> Figure:
     categories = categories.with_columns(
         pl.col("CATEGORY").replace_strict(PALETTE, default="#4C78A8").alias("COLOR"),
         pl.col("CATEGORY").str.replace_all("_", " ").alias("CATEGORY_LABEL"),
@@ -18,26 +18,11 @@ def plot_categories(categories: pl.DataFrame):
     other = categories.filter(pl.col("CATEGORY") == "Other")
     main = categories.filter(pl.col("CATEGORY") != "Other")
 
-    labels = main.filter(pl.col("CATEGORY").is_in(LABEL_CATEGORIES))
-
-    legend_data = (
-        main.select(
-            "CATEGORY",
-            "CATEGORY_LABEL",
-            "COLOR",
-        )
-        .unique()
-        .sort("CATEGORY")
-    )
-
-    other_pdf = other.to_pandas()
-    main_pdf = main.to_pandas()
-
     fig, axes = plt.subplots(
         1,
         2,
-        figsize=(16, 8),
-        dpi=400,
+        figsize=(8, 4),
+        dpi=200,
         sharey=True,
         constrained_layout=True,
     )
@@ -46,14 +31,14 @@ def plot_categories(categories: pl.DataFrame):
         axes,
         [
             ("VISITORS_FROM_CBGS", "Visitors vs segregation"),
-            ("DISTANCE_FROM_CBGS", "Distance vs segregation"),
+            ("W_DISTANCE_FROM_CBGS", "Distance vs segregation"),
         ],
     ):
         if not other.is_empty():
             sns.scatterplot(
-                data=other_pdf,
+                data=other.to_pandas(),
                 x=x,
-                y="SEGREGATION",
+                y="SEGREGATION_STATIC",
                 size="NUM_POIS",
                 sizes=(30, 350),
                 color=PALETTE["Other"],
@@ -65,9 +50,9 @@ def plot_categories(categories: pl.DataFrame):
             )
 
         sns.scatterplot(
-            data=main_pdf,
+            data=main.to_pandas(),
             x=x,
-            y="SEGREGATION",
+            y="SEGREGATION_STATIC",
             hue="CATEGORY",
             size="NUM_POIS",
             sizes=(30, 350),
@@ -82,9 +67,8 @@ def plot_categories(categories: pl.DataFrame):
 
         corr_df = categories.select(
             pl.col(x).cast(pl.Float64).alias("x"),
-            pl.col("SEGREGATION").cast(pl.Float64).alias("y"),
+            pl.col("SEGREGATION_STATIC").cast(pl.Float64).alias("y"),
         ).drop_nulls()
-
         rho, p = spearmanr(
             corr_df["x"].to_numpy(),
             corr_df["y"].to_numpy(),
@@ -106,41 +90,21 @@ def plot_categories(categories: pl.DataFrame):
             ),
         )
 
-        texts = [
-            ax.text(
-                row[x],
-                row["SEGREGATION"],
-                row["NAICS_TITLE"],
-                fontsize=7,
-                zorder=20,
-            )
-            for row in labels.select(
-                x,
-                "SEGREGATION",
-                "NAICS_TITLE",
-            ).iter_rows(named=True)
-        ]
-
-        adjust_text(
-            texts,
-            ax=ax,
-            arrowprops={
-                "arrowstyle": "-",
-                "color": "0.3",
-                "lw": 0.5,
-                "alpha": 0.6,
-            },
-            expand=(1.15, 1.15),
-        )
-
         ax.set(
             title=title,
             xscale="log",
             ylabel="Segregation",
         )
 
-        ax.grid(alpha=0.15)
-
+    legend_data = (
+        main.select(
+            "CATEGORY",
+            "CATEGORY_LABEL",
+            "COLOR",
+        )
+        .unique()
+        .sort("CATEGORY")
+    )
     handles = [
         Line2D(
             [0],
@@ -155,7 +119,6 @@ def plot_categories(categories: pl.DataFrame):
         )
         for row in legend_data.iter_rows(named=True)
     ]
-
     fig.legend(
         handles=handles,
         title="Category",

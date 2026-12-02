@@ -1,3 +1,3 @@
-from . import analysis, descriptive, extra, models, pois_agg
+from . import analysis, category_scatter, descriptive, extra, models
 
-__all__ = ["analysis", "descriptive", "extra", "models", "pois_agg"]
+__all__ = ["analysis", "category_scatter", "descriptive", "extra", "models"]

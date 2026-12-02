@@ -6,7 +6,7 @@ import polars as pl
 import pyfixest as pf
 import seaborn as sns
 
-from wpp import cache, config, data, db, plotting
+from wpp import config, data, db, plotting
 
 sns.set_theme(style="ticks")
 
@@ -15,44 +15,6 @@ type FilterType = pl.Expr | tuple[pl.Expr, ...]
 
 SEASONS: dict[str, set[int]] = {"Summer": {6, 7, 8}, "Winter": {1, 2, 12}}
 MODEL_COLS = ["ID_STORE", "DATE_RANGE_START", "TBIN", "CELL_ID"]
-
-
-@cache.cache
-def load_pois_weekly() -> pl.DataFrame:
-    with db.get_con(config.DB_PATH, read_only=True) as con:
-        pois_dim = data.pois.load_pois(con)
-        poi_visits_weekly = data.pois.load_weekly_poi_visits(con)
-        poi_segregation_weekly = data.pois.load_weekly_poi_segregation(con)
-
-    return pois_dim.join(poi_visits_weekly, on="ID_STORE").join(
-        poi_segregation_weekly,
-        on=["ID_STORE", "DATE_RANGE_START", "DATE_RANGE_END"],
-        how="left",
-    )
-
-
-@cache.cache
-def load_cbgs_weekly() -> pl.DataFrame:
-    with db.get_con(
-        config.DB_PATH,
-        read_only=True,
-    ) as con:
-        cbgs_dim = data.cbgs.load_cbgs(con)
-        cbg_visits = data.cbgs.load_weekly_cbg_visits(con)
-        cbg_segregation = data.cbgs.load_weekly_cbg_segregation(con)
-
-    return cbgs_dim.join(
-        cbg_visits,
-        on="GEOID",
-    ).join(
-        cbg_segregation,
-        on=[
-            "GEOID",
-            "DATE_RANGE_START",
-            "DATE_RANGE_END",
-        ],
-        how="left",
-    )
 
 
 def get_bins(exog: str) -> tuple[Sequence[float], list[str], str]:
@@ -91,6 +53,7 @@ def fit_binned(df: pl.DataFrame, outcome: str, base_bin: str):
 
 def run(
     pois_weekly: pl.DataFrame,
+    poi_seg_static: pl.DataFrame,
     f: FilterType,
     exogs: Sequence[str],
     outcomes: Sequence[str],
@@ -109,8 +72,16 @@ def run(
         print(f"[{filter_name}] no rows after filtering, skipping")
         return
 
+    # pois_agg = data.pois.agg_pois_weekly(pois_weekly)
+    categories = data.pois.agg_pois_weekly(
+        pois_weekly.join(poi_seg_static, on="ID_STORE", how="left"),
+        by=["CATEGORY", "NAICS_TITLE"],
+        bonus_expr=[pl.col("SEGREGATION_STATIC").mean()],
+    )
+
     # descriptive plots (independent of exog/outcome, so made once per filter)
     if plot_descriptive:
+        # plot poi x week
         for fn, name in [
             (
                 plotting.descriptive.plot_poi_week_distributions,
@@ -122,6 +93,15 @@ def run(
             fig = fn(pois_weekly)
             fig.savefig(out / f"{name}.png", bbox_inches="tight")
             plt.close(fig)
+
+        # plot pois all time
+        fig = plotting.descriptive.plot_poi_relations(pois_agg)
+        fig.savefig(out / "pois-aggregated.png", bbox_inches="tight")
+        plt.close(fig)
+
+        fig = plotting.category_scatter.plot_category_scatter(categories)
+        fig.savefig(out / "categories-aggregated.png", bbox_inches="tight")
+        plt.close(fig)
 
     if run_models:
         for exog in exogs:
@@ -253,15 +233,23 @@ if __name__ == "__main__":
     }
 
     figure_path.mkdir(parents=True, exist_ok=True)
-    pois_weekly = load_pois_weekly()
+    with db.get_con() as con:
+        pois_weekly = data.pois.load_pois_weekly(con)
+        poi_seg_static = data.pois.load_static_poi_segregation(con)
+
+    pois_agg = data.pois.agg_pois_weekly(pois_weekly).join(
+        poi_seg_static, on="ID_STORE"
+    )
 
     for name, f in filters.items():
         run(
             pois_weekly=pois_weekly,
+            poi_seg_static=poi_seg_static,
             f=f,
             exogs=exogs,
             outcomes=outcomes,
             figure_path=figure_path,
             filter_name=name,
-            plot_descriptive=False,
+            plot_descriptive=True,
+            run_models=True,
         )

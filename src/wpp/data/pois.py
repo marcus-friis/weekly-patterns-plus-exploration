@@ -47,7 +47,7 @@ def load_pois(
     return con.sql(query).pl()
 
 
-# @cache
+@cache
 def load_weekly_poi_visits(
     con: DuckDBPyConnection,
 ) -> pl.DataFrame:
@@ -55,7 +55,7 @@ def load_weekly_poi_visits(
     WITH cbg_distances AS (
         SELECT
             DATE_RANGE_START, DATE_RANGE_END, ID_STORE,
-            COUNT(*) AS NUM_CBGS,
+            COUNT(*) AS NUM_HOME_GROUPS,
             SUM(VISITORS_FROM_CBG) AS VISITORS_FROM_CBGS,
             SUM(DISTANCE_FROM_CBG * VISITORS_FROM_CBG) / SUM(VISITORS_FROM_CBG) AS DISTANCE_FROM_CBGS
         FROM block_group_visits
@@ -70,7 +70,7 @@ def load_weekly_poi_visits(
         v.MEDIAN_DWELL,
         v.DISTANCE_FROM_HOME,
         d.DISTANCE_FROM_CBGS,
-        d.NUM_CBGS,
+        d.NUM_HOME_GROUPS,
         t.AVG_TMEAN,
         t.AVG_TMIN,
         t.AVG_TMAX,
@@ -157,13 +157,17 @@ def load_static_poi_segregation(
         index=index,
         group_col="INCOME_GROUP",
         count_col="VISITORS_FROM_CBGS",
-    )
+    ).rename({"SEGREGATION": "SEGREGATION_STATIC"})
     return segregation_df
 
 
 def agg_pois_weekly(
-    pois_weekly: pl.DataFrame, by: str | list[str] = "ID_STORE"
+    pois_weekly: pl.DataFrame,
+    by: str | list[str] = "ID_STORE",
+    bonus_expr: list[pl.Expr] | None = None,
 ) -> pl.DataFrame:
+    if bonus_expr is None:
+        bonus_expr = []
     return pois_weekly.group_by(by).agg(
         pl.col("VISITOR_COUNTS").sum(),
         pl.col("VISITORS_FROM_CBGS").sum(),
@@ -183,6 +187,7 @@ def agg_pois_weekly(
         pl.col("AVG_TMAX_ANOM").mean(),
         pl.col("NUM_TEMPERATURE_DAYS").sum(),
         pl.col("ID_STORE").n_unique().alias("NUM_POIS"),
+        *bonus_expr,
     )
 
 
