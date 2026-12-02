@@ -6,6 +6,24 @@ from wpp.cache import cache
 
 
 @cache
+def load_pois_weekly(
+    con: DuckDBPyConnection,
+    segregation_fn=segregation.compute_segregation,
+) -> pl.DataFrame:
+    pois_dim = load_pois(con)
+    poi_visits_weekly = load_weekly_poi_visits(con)
+    poi_segregation_weekly = load_weekly_poi_segregation(
+        con, segregation_fn=segregation_fn
+    )
+
+    return pois_dim.join(poi_visits_weekly, on="ID_STORE").join(
+        poi_segregation_weekly,
+        on=["ID_STORE", "DATE_RANGE_START", "DATE_RANGE_END"],
+        how="left",
+    )
+
+
+@cache
 def load_pois(
     con: DuckDBPyConnection,
 ) -> pl.DataFrame:
@@ -29,18 +47,30 @@ def load_pois(
     return con.sql(query).pl()
 
 
-@cache
+# @cache
 def load_weekly_poi_visits(
     con: DuckDBPyConnection,
 ) -> pl.DataFrame:
     query = """
+    WITH cbg_distances AS (
+        SELECT
+            DATE_RANGE_START, DATE_RANGE_END, ID_STORE,
+            COUNT(*) AS NUM_CBGS,
+            SUM(VISITORS_FROM_CBG) AS VISITORS_FROM_CBGS,
+            SUM(DISTANCE_FROM_CBG * VISITORS_FROM_CBG) / SUM(VISITORS_FROM_CBG) AS DISTANCE_FROM_CBGS
+        FROM block_group_visits
+        GROUP BY DATE_RANGE_START, DATE_RANGE_END, ID_STORE
+    )
     SELECT
         v.ID_STORE,
         v.DATE_RANGE_START,
         v.DATE_RANGE_END,
         v.VISITOR_COUNTS,
+        d.VISITORS_FROM_CBGS,
         v.MEDIAN_DWELL,
         v.DISTANCE_FROM_HOME,
+        d.DISTANCE_FROM_CBGS,
+        d.NUM_CBGS,
         t.AVG_TMEAN,
         t.AVG_TMIN,
         t.AVG_TMAX,
@@ -49,8 +79,10 @@ def load_weekly_poi_visits(
         t.AVG_TMAX_ANOM,
         t.NUM_TEMPERATURE_DAYS
     FROM visits v
-    LEFT JOIN pois p
+    JOIN pois p
         USING (ID_STORE)
+    LEFT JOIN cbg_distances d
+        USING (DATE_RANGE_START, DATE_RANGE_END, ID_STORE)
     LEFT JOIN prism_t_weekly t
         ON p.CELL_ID = t.CELL_ID
         AND v.DATE_RANGE_START = t.DATE_RANGE_START
@@ -83,48 +115,50 @@ def load_weekly_poi_segregation(
         v.DATE_RANGE_END,
         bg.INCOME_GROUP
     """
-
-    summary_query = """
-    SELECT
-        ID_STORE,
-        DATE_RANGE_START,
-        DATE_RANGE_END,
-        SUM(VISITORS_FROM_CBG) AS VISITORS_FROM_CBGS,
-        SUM(DISTANCE_FROM_CBG * VISITORS_FROM_CBG)
-        / NULLIF(
-            SUM(VISITORS_FROM_CBG)
-                FILTER (WHERE DISTANCE_FROM_CBG IS NOT NULL),
-            0
-        ) AS DISTANCE_FROM_CBGS,
-        COUNT(DISTINCT HOME_GEOID) AS NUM_HOME_GROUPS
-    FROM block_group_visits
-    WHERE VISITORS_FROM_CBG > 0
-    GROUP BY
-        ID_STORE,
-        DATE_RANGE_START,
-        DATE_RANGE_END
-    """
-
     index = [
         "ID_STORE",
         "DATE_RANGE_START",
         "DATE_RANGE_END",
     ]
-
     segregation_df = segregation_fn(
         con.sql(group_query).pl(lazy=True),
         index=index,
         group_col="INCOME_GROUP",
         count_col="VISITORS_FROM_CBGS",
     )
+    return segregation_df
 
-    summary_df = con.sql(summary_query).pl()
 
-    return summary_df.join(
-        segregation_df,
-        on=index,
-        how="left",
+@cache
+def load_static_poi_segregation(
+    con: DuckDBPyConnection,
+    segregation_fn=segregation.compute_segregation,
+) -> pl.DataFrame:
+    group_query = """
+    SELECT
+        v.ID_STORE,
+        bg.INCOME_GROUP,
+        SUM(v.VISITORS_FROM_CBG) AS VISITORS_FROM_CBGS
+    FROM block_group_visits v
+    JOIN block_groups bg
+        ON v.HOME_GEOID = bg.GEOID
+    WHERE
+        v.VISITORS_FROM_CBG > 0
+        AND bg.INCOME_GROUP IS NOT NULL
+    GROUP BY
+        v.ID_STORE,
+        bg.INCOME_GROUP
+    """
+    index = [
+        "ID_STORE",
+    ]
+    segregation_df = segregation_fn(
+        con.sql(group_query).pl(lazy=True),
+        index=index,
+        group_col="INCOME_GROUP",
+        count_col="VISITORS_FROM_CBGS",
     )
+    return segregation_df
 
 
 def agg_pois_weekly(
@@ -136,6 +170,10 @@ def agg_pois_weekly(
         pl.col("MEDIAN_DWELL").mean(),
         pl.col("DISTANCE_FROM_HOME").mean(),
         pl.col("DISTANCE_FROM_CBGS").mean(),
+        (
+            (pl.col("DISTANCE_FROM_CBGS") * pl.col("VISITORS_FROM_CBGS")).sum()
+            / pl.col("VISITORS_FROM_CBGS").sum()
+        ).alias("W_DISTANCE_FROM_CBGS"),
         pl.col("SEGREGATION").mean(),
         pl.col("AVG_TMEAN").mean(),
         pl.col("AVG_TMIN").mean(),
@@ -153,6 +191,7 @@ if __name__ == "__main__":
 
     with db.get_con() as con:
         pois = load_pois(con)
+
     print(
         pois.group_by("CATEGORY", "NAICS_TITLE")
         .agg(pl.len())
