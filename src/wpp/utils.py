@@ -1,6 +1,6 @@
+import time
 from functools import wraps
 from pathlib import Path
-from time import perf_counter
 
 import polars as pl
 
@@ -34,11 +34,11 @@ def save_fig(ext: str = "png"):
     def decorator(func):
         @wraps(func)
         def wrapper(*args, **kwargs):
-            start = perf_counter()
+            start = time.perf_counter()
 
             ax = func(*args, **kwargs)
 
-            elapsed = perf_counter() - start
+            elapsed = time.perf_counter() - start
             print(f"{func.__name__} executed in {elapsed:.4f} seconds")
 
             if kwargs.get("ax") is None:
@@ -62,3 +62,16 @@ def save_fig(ext: str = "png"):
         return wrapper
 
     return decorator
+
+
+def timer(func):
+    @wraps(func)
+    def wrapper(*args, **kwargs):
+        start_time = time.perf_counter()
+        result = func(*args, **kwargs)
+        end_time = time.perf_counter()
+        elapsed = end_time - start_time
+        print(f"{func.__name__} executed in {elapsed:.4f}s")
+        return result
+
+    return wrapper
