@@ -15,7 +15,7 @@ def load_pois(
         c.CBSA_NAME_FULL,
         p.*,
         bg.INCOME_GROUP AS POI_INCOME_GROUP,
-        nc.NAICS_TITLE,
+        p.SUB_CATEGORY AS NAICS_TITLE,
         COALESCE(nc.CATEGORY, 'Other') AS CATEGORY
     FROM pois p
     JOIN cbsa c
@@ -124,4 +124,37 @@ def load_weekly_poi_segregation(
         segregation_df,
         on=index,
         how="left",
+    )
+
+
+def agg_pois_weekly(
+    pois_weekly: pl.DataFrame, by: str | list[str] = "ID_STORE"
+) -> pl.DataFrame:
+    return pois_weekly.group_by(by).agg(
+        pl.col("VISITOR_COUNTS").sum(),
+        pl.col("VISITORS_FROM_CBGS").sum(),
+        pl.col("MEDIAN_DWELL").mean(),
+        pl.col("DISTANCE_FROM_HOME").mean(),
+        pl.col("DISTANCE_FROM_CBGS").mean(),
+        pl.col("SEGREGATION").mean(),
+        pl.col("AVG_TMEAN").mean(),
+        pl.col("AVG_TMIN").mean(),
+        pl.col("AVG_TMAX").mean(),
+        pl.col("AVG_TMEAN_ANOM").mean(),
+        pl.col("AVG_TMIN_ANOM").mean(),
+        pl.col("AVG_TMAX_ANOM").mean(),
+        pl.col("NUM_TEMPERATURE_DAYS").sum(),
+        pl.col("ID_STORE").n_unique().alias("NUM_POIS"),
+    )
+
+
+if __name__ == "__main__":
+    from wpp import db
+
+    with db.get_con() as con:
+        pois = load_pois(con)
+    print(
+        pois.group_by("CATEGORY", "NAICS_TITLE")
+        .agg(pl.len())
+        .filter(pl.col("CATEGORY") == "Other")
     )
