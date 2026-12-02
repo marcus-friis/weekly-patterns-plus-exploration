@@ -175,72 +175,6 @@ def run_model(
     plt.close(fig)
 
 
-def plot_cbgs(
-    cbgs_weekly: pl.DataFrame,
-    figure_path: Path,
-) -> None:
-    out = figure_path / "cbgs"
-    out.mkdir(parents=True, exist_ok=True)
-
-    for fn, name in [
-        (
-            plotting.descriptive.plot_cbgs_weekly,
-            "cbg-week-over-time",
-        ),
-        (
-            plotting.descriptive.plot_cbg_week_distributions,
-            "cbg-week-distributions",
-        ),
-    ]:
-        fig = fn(cbgs_weekly)
-        fig.savefig(
-            out / f"{name}.png",
-            bbox_inches="tight",
-        )
-        plt.close(fig)
-
-    distributions = [
-        (
-            "VISITOR_COUNTS",
-            "Outbound visitors",
-            True,
-            "weekly-visitors",
-        ),
-        (
-            "DISTANCE_FROM_CBG",
-            "Distance traveled (m)",
-            True,
-            "weekly-distance",
-        ),
-        (
-            "NUM_DESTINATIONS",
-            "Number of destination CBGs",
-            True,
-            "weekly-destinations",
-        ),
-        (
-            "SEGREGATION",
-            "Experienced segregation",
-            False,
-            "weekly-experienced-segregation",
-        ),
-    ]
-
-    for column, ylabel, log_scale, name in distributions:
-        fig = plotting.descriptive.plot_weekly_distribution(
-            cbgs_weekly,
-            column,
-            ylabel=ylabel,
-            log_scale=log_scale,
-        )
-
-        fig.savefig(
-            out / f"{name}.png",
-            bbox_inches="tight",
-        )
-        plt.close(fig)
-
-
 if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
 
@@ -248,10 +182,17 @@ if __name__ == "__main__":
     cbgs_weekly = load_cbgs_weekly()
     print(cbgs_weekly)
 
-    plot_cbgs(
-        cbgs_weekly=cbgs_weekly,
-        figure_path=figure_path,
-    )
+    for fn, name in [
+        (
+            plotting.descriptive.plot_cbg_week_distributions,
+            "cbg-week-distributions",
+        ),
+        (plotting.descriptive.plot_cbg_week_over_time, "cbg-week-over-time"),
+        (plotting.descriptive.plot_cbg_relations, "cbg-week-relations"),
+    ]:
+        fig = fn(cbgs_weekly)
+        fig.savefig(figure_path / f"{name}.png", bbox_inches="tight")
+        plt.close(fig)
 
     import sys
 
