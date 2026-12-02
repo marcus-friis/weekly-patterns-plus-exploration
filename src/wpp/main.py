@@ -152,21 +152,21 @@ def run_model(
     model_all = fit_binned(binned, outcome, base_bin)
     model_all.summary()
 
-    seasonal = {
-        season: fit_binned(
-            binned.filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
+    income_groups = {
+        ig: fit_binned(
+            binned.filter(pl.col("POI_INCOME_GROUP") == ig),
             outcome,
             base_bin,
         )
-        for season, months in SEASONS.items()
+        for ig in [1, 4]
     }
 
     # coefficient plot
     fig, ax = plt.subplots()
-    offsets = {"Summer": -0.15, "Winter": 0.15}
-    for season, model in seasonal.items():
+    offsets = {1: -0.15, 4: 0.15}
+    for ig, model in income_groups.items():
         plotting.models.plot_model(
-            model, labels, base_bin, ax, label=season, offset=offsets[season]
+            model, labels, base_bin, ax, label=f"Q{ig}", offset=offsets[ig]
         )
     plotting.models.plot_model(model_all, labels, base_bin, ax, label="All", offset=0)
     ax.legend(frameon=False)
@@ -175,28 +175,63 @@ def run_model(
     plt.close(fig)
 
 
+# def run_model(
+#     binned: pl.DataFrame,
+#     exog: str,
+#     outcome: str,
+#     labels: list[str],
+#     base_bin: str,
+#     model_path: Path,
+# ) -> None:
+#     # models: all rows + each season
+#     model_all = fit_binned(binned, outcome, base_bin)
+#     model_all.summary()
+#
+#     seasonal = {
+#         season: fit_binned(
+#             binned.filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
+#             outcome,
+#             base_bin,
+#         )
+#         for season, months in SEASONS.items()
+#     }
+#
+#     # coefficient plot
+#     fig, ax = plt.subplots()
+#     offsets = {"Summer": -0.15, "Winter": 0.15}
+#     for season, model in seasonal.items():
+#         plotting.models.plot_model(
+#             model, labels, base_bin, ax, label=season, offset=offsets[season]
+#         )
+#     plotting.models.plot_model(model_all, labels, base_bin, ax, label="All", offset=0)
+#     ax.legend(frameon=False)
+#     ax.set_title(f"Fixed effect coef\n{outcome} ~ {exog} | POI + WEEK")
+#     fig.savefig(model_path / f"{exog}~{outcome}-model.png", bbox_inches="tight")
+#     plt.close(fig)
+
+
 if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
 
-    # CBG analysis
-    cbgs_weekly = load_cbgs_weekly()
-    print(cbgs_weekly)
-
-    for fn, name in [
-        (
-            plotting.descriptive.plot_cbg_week_distributions,
-            "cbg-week-distributions",
-        ),
-        (plotting.descriptive.plot_cbg_week_over_time, "cbg-week-over-time"),
-        (plotting.descriptive.plot_cbg_relations, "cbg-week-relations"),
-    ]:
-        fig = fn(cbgs_weekly)
-        fig.savefig(figure_path / f"{name}.png", bbox_inches="tight")
-        plt.close(fig)
-
-    import sys
-
-    sys.exit(1)
+    # # CBG analysis
+    # cbgs_weekly = load_cbgs_weekly()
+    # print(cbgs_weekly)
+    #
+    # for fn, name in [
+    #     (
+    #         plotting.descriptive.plot_cbg_week_distributions,
+    #         "cbg-week-distributions",
+    #     ),
+    #     (plotting.descriptive.plot_cbg_week_over_time, "cbg-week-over-time"),
+    #     (plotting.descriptive.plot_cbg_relations, "cbg-week-relations"),
+    # ]:
+    #     fig = fn(cbgs_weekly)
+    #     fig.savefig(figure_path / f"{name}.png", bbox_inches="tight")
+    #     plt.close(fig)
+    #
+    # import sys
+    #
+    # sys.exit(1)
 
     # POI analysis
     exogs = ["AVG_TMAX_ANOM", "AVG_TMAX"]
@@ -228,5 +263,5 @@ if __name__ == "__main__":
             outcomes=outcomes,
             figure_path=figure_path,
             filter_name=name,
-            plot_descriptive=True,
+            plot_descriptive=False,
         )
