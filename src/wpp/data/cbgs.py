@@ -1,5 +1,3 @@
-from pathlib import Path
-
 import polars as pl
 from duckdb import DuckDBPyConnection
 
