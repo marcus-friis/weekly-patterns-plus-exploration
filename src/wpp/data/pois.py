@@ -14,11 +14,14 @@ def load_pois(
         c.CBSA_NAME,
         c.CBSA_NAME_FULL,
         p.*,
+        bg.INCOME_GROUP AS POI_INCOME_GROUP,
         nc.NAICS_TITLE,
         COALESCE(nc.CATEGORY, 'Other') AS CATEGORY
     FROM pois p
     JOIN cbsa c
         ON p.CBSAFP = c.CBSAFP
+    JOIN block_groups bg
+        ON p.POI_GEOID = bg.GEOID
     LEFT JOIN naics_categories nc
         ON p.NAICS_CODE = nc.NAICS_CODE
     """
