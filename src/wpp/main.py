@@ -17,6 +17,133 @@ SEASONS: dict[str, set[int]] = {"Summer": {6, 7, 8}, "Winter": {1, 2, 12}}
 INCOME_QUARTILES: dict[str, set[int]] = {"low": {1}, "high": {4}}
 MODEL_COLS = ["ID_STORE", "DATE_RANGE_START", "TBIN", "CELL_ID"]
 
+TEMPS = ["AVG_TMEAN", "AVG_TMIN", "AVG_TMAX"]
+ANOMS = ["AVG_TMEAN_ANOM", "AVG_TMIN_ANOM", "AVG_TMAX_ANOM"]
+T_LABELS = ["TMEAN", "TMIN", "TMAX"]
+SG_VISITS = ["SafeGraph", "Visits"]
+
+POI_HISTS = [
+    {
+        "cols": ["VISITOR_COUNTS", "VISITORS_FROM_CBGS"],
+        "labels": SG_VISITS,
+        "title": "Visitors",
+        "xlabel": "Visitors per week",
+        "log_x": True,
+        "log_y": True,
+    },
+    {
+        "cols": ["DISTANCE_FROM_HOME", "DISTANCE_FROM_CBGS"],
+        "labels": SG_VISITS,
+        "title": "Distance from home",
+        "xlabel": "Distance (m)",
+        "log_x": True,
+        "log_y": True,
+    },
+    {
+        "cols": TEMPS,
+        "labels": T_LABELS,
+        "title": "Weekly average temperature",
+        "xlabel": "°C",
+    },
+    {
+        "cols": ["NUM_HOME_GROUPS"],
+        "title": "Number of CBGs",
+        "xlabel": "Count",
+        "log_y": True,
+    },
+    {
+        "cols": ["MEDIAN_DWELL"],
+        "title": "Median dwell time",
+        "xlabel": "Minutes",
+        "log_x": True,
+        "log_y": True,
+    },
+    {"cols": ["SEGREGATION"], "title": "Segregation", "xlabel": "Index"},
+    {
+        "cols": ANOMS,
+        "labels": T_LABELS,
+        "title": "Weekly average temperature anomaly",
+        "xlabel": "°C",
+    },
+]
+
+POI_AGGS = [
+    pl.col("ID_STORE").n_unique().alias("NUM_POIS"),
+    pl.col("VISITORS_FROM_CBGS").sum(),
+    pl.col("VISITOR_COUNTS").sum(),
+    pl.col("DISTANCE_FROM_HOME").mean().alias("MEAN_DISTANCE_FROM_HOME"),
+    pl.col("DISTANCE_FROM_CBGS").mean().alias("MEAN_DISTANCE_FROM_CBGS"),
+    pl.col("SEGREGATION").mean().alias("MEAN_SEGREGATION"),
+    (
+        (pl.col("SEGREGATION") * pl.col("VISITORS_FROM_CBGS")).sum()
+        / pl.col("VISITORS_FROM_CBGS").sum()
+    ).alias("W_MEAN_SEGREGATION"),
+    pl.col(*TEMPS, *ANOMS).mean(),
+]
+
+POI_LINES = [
+    (["NUM_POIS"], "#POIs"),
+    (["VISITOR_COUNTS", "VISITORS_FROM_CBGS"], "Total visitors", SG_VISITS),
+    (
+        ["MEAN_DISTANCE_FROM_HOME", "MEAN_DISTANCE_FROM_CBGS"],
+        "Mean distance",
+        SG_VISITS,
+    ),
+    (
+        ["MEAN_SEGREGATION", "W_MEAN_SEGREGATION"],
+        "Mean segregation",
+        ["Unweighted", "Weighted"],
+    ),
+    (TEMPS, "Mean temperature", T_LABELS),
+    (ANOMS, "Mean temperature anomaly", T_LABELS),
+]
+
+CBG_HISTS = [
+    {
+        "cols": ["VISITOR_COUNTS"],
+        "title": "Visitors",
+        "xlabel": "Visitors per week",
+        "log_x": True,
+        "log_y": True,
+    },
+    {
+        "cols": ["DISTANCE_FROM_CBG"],
+        "title": "Distance from home",
+        "xlabel": "Distance (m)",
+        "log_x": True,
+        "log_y": True,
+    },
+    {
+        "cols": ["NUM_DESTINATIONS"],
+        "title": "Number of destinations",
+        "xlabel": "Count",
+        "log_y": True,
+    },
+    {"cols": ["SEGREGATION"], "title": "Segregation", "xlabel": "Index"},
+]
+
+CBG_AGGS = [
+    pl.col("GEOID").n_unique().alias("NUM_CBGS"),
+    pl.col("VISITOR_COUNTS").sum(),
+    pl.col("DISTANCE_FROM_CBG").mean().alias("MEAN_DISTANCE_FROM_CBG"),
+    pl.col("SEGREGATION").mean().alias("MEAN_SEGREGATION"),
+    (
+        (pl.col("SEGREGATION") * pl.col("VISITOR_COUNTS")).sum()
+        / pl.col("VISITOR_COUNTS").sum()
+    ).alias("W_MEAN_SEGREGATION"),
+]
+
+CBG_LINES = [
+    (["NUM_CBGS"], "#CBGs"),
+    (["VISITOR_COUNTS"], "Total visitors"),
+    (["MEAN_DISTANCE_FROM_CBG"], "Mean distance"),
+    (
+        ["MEAN_SEGREGATION", "W_MEAN_SEGREGATION"],
+        "Mean segregation",
+        ["Unweighted", "Weighted"],
+    ),
+]
+
 
 def get_bins(exog: str) -> tuple[Sequence[float], list[str], str]:
     """Return (interior breakpoints, labels, base bin) for the exogenous variable."""
@@ -85,16 +212,19 @@ def run(
     # descriptive plots (independent of exog/outcome, so made once per filter)
     if plot_descriptive:
         # plot poi x week
-        for fn, name in [
-            (
-                plotting.descriptive.plot_poi_week_distributions,
-                "poi-week-distributions",
-            ),
-            (plotting.descriptive.plot_poi_week_over_time, "poi-week-over-time"),
-        ]:
-            fig = fn(pois_weekly)
-            fig.savefig(out / f"{name}.png", bbox_inches="tight")
-            plt.close(fig)
+        fig = plotting.descriptive.plot_distributions(
+            pois_weekly.with_columns(pl.col("NUM_HOME_GROUPS").fill_null(0)),
+            POI_HISTS,
+            title=r"Distributions per POI $\times$ week",
+        )
+        fig.savefig(out / "poi-week-distributions.png", bbox_inches="tight")
+        plt.close(fig)
+
+        fig = plotting.descriptive.plot_time_series(
+            pois_weekly, POI_AGGS, POI_LINES, title="Aggregate POI over time"
+        )
+        fig.savefig(out / "poi-week-over-time.png", bbox_inches="tight")
+        plt.close(fig)
 
         fig = plotting.pairwise_density.plot_pairwise_density(
             pois_weekly,
@@ -245,16 +375,20 @@ if __name__ == "__main__":
         cbg_seg_static, on="GEOID", how="left"
     )
 
-    for fn, name in [
-        (
-            plotting.descriptive.plot_cbg_week_distributions,
-            "cbg-week-distributions",
-        ),
-        (plotting.descriptive.plot_cbg_week_over_time, "cbg-week-over-time"),
-    ]:
-        fig = fn(cbgs_weekly)
-        fig.savefig(figure_path / f"{name}.png", bbox_inches="tight")
-        plt.close(fig)
+    fig = plotting.descriptive.plot_distributions(
+        cbgs_weekly.with_columns(pl.col("NUM_DESTINATIONS").fill_null(0)),
+        CBG_HISTS,
+        title=r"Distributions per CBG $\times$ week",
+        ncols=2,
+    )
+    fig.savefig(figure_path / "cbg-week-distributions.png", bbox_inches="tight")
+    plt.close(fig)
+
+    fig = plotting.descriptive.plot_time_series(
+        cbgs_weekly, CBG_AGGS, CBG_LINES, title="Aggregate CBG over time", ncols=2
+    )
+    fig.savefig(figure_path / "cbg-week-over-time.png", bbox_inches="tight")
+    plt.close(fig)
 
     fig = plotting.pairwise_density.plot_pairwise_density(
         cbgs_weekly,
@@ -292,9 +426,9 @@ if __name__ == "__main__":
     fig.savefig(figure_path / "cbgs-aggregated.png", bbox_inches="tight")
     plt.close(fig)
 
-    import sys
-
-    sys.exit(1)
+    # import sys
+    #
+    # sys.exit(1)
 
     # POI analysis
     exogs = ["AVG_TMAX_ANOM", "AVG_TMAX", "AVG_TMEAN_ANOM", "AVG_TMEAN"]
@@ -329,5 +463,5 @@ if __name__ == "__main__":
             figure_path=figure_path,
             filter_name=name,
             plot_descriptive=True,
-            run_models=False,
+            run_models=True,
         )

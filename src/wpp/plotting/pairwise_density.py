@@ -1,14 +1,14 @@
-import math
 from collections.abc import Collection, Sequence
 from typing import Literal
 
-import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import seaborn as sns
 from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from scipy.stats import spearmanr
+
+from ._common import make_grid
 
 
 def plot_pairwise_density(
@@ -40,18 +40,7 @@ def plot_pairwise_density(
     if missing:
         raise ValueError(f"Columns not found in DataFrame: {sorted(missing)}")
 
-    n_panels = len(col_pairs)
-    ncols = min(ncols, n_panels)
-    nrows = math.ceil(n_panels / ncols)
-
-    fig, axes = plt.subplots(
-        nrows,
-        ncols,
-        layout="constrained",
-        figsize=(panel_size[0] * ncols, panel_size[1] * nrows),
-        squeeze=False,
-    )
-    axes = axes.flatten()
+    fig, axes = make_grid(len(col_pairs), ncols, panel_size)
 
     data = df.select(pl.col(needed).cast(pl.Float64))
 
@@ -110,13 +99,9 @@ def plot_pairwise_density(
             bbox=dict(boxstyle="round,pad=0.25", fc="white", ec="none", alpha=0.8),
         )
 
-    # Hide any unused axes in the grid
-    for ax in axes[n_panels:]:
-        ax.set_visible(False)
-
     assert mesh, r"Mesh not defined, idk why ¯\_(ツ)_/¯"
 
-    fig.colorbar(mesh, ax=axes[:n_panels], label="Count", shrink=0.9)
+    fig.colorbar(mesh, ax=axes, label="Count", shrink=0.9)
     if title:
         fig.suptitle(title)
     sns.despine(fig)
