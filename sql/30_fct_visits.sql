@@ -19,7 +19,7 @@ FROM read_parquet(
 ORDER BY DATE_RANGE_START, ID_STORE;
 
 
-CREATE OR REPLACE TABLE block_group_visits_raw AS
+CREATE OR REPLACE TABLE cbg_visits_raw AS
 WITH src AS (
     SELECT
         DATE_RANGE_START,
@@ -37,7 +37,7 @@ SELECT
 FROM src
 JOIN pois p
     ON src.ID_STORE = p.ID_STORE
-JOIN block_groups bg
+JOIN cbgs bg
     ON v.cbg = bg.GEOID
 WHERE p.CBSAFP = bg.CBSAFP
   AND v.visitors > 0
@@ -53,16 +53,16 @@ FROM (
     SELECT DISTINCT
         ID_STORE,
         HOME_GEOID
-    FROM block_group_visits_raw
+    FROM cbg_visits_raw
 ) pr
 JOIN pois p
     USING (ID_STORE)
-JOIN block_groups bg
+JOIN cbgs bg
     ON bg.GEOID = pr.HOME_GEOID
 ORDER BY ID_STORE, HOME_GEOID;
 
 
-CREATE OR REPLACE TABLE block_group_visits AS
+CREATE OR REPLACE TABLE cbg_visits AS
 SELECT
     v.DATE_RANGE_START,
     v.DATE_RANGE_END,
@@ -70,7 +70,7 @@ SELECT
     v.HOME_GEOID,
     v.VISITORS_FROM_CBG,
     d.DISTANCE_FROM_CBG
-FROM block_group_visits_raw v
+FROM cbg_visits_raw v
 LEFT JOIN poi_home_dist d
     USING (ID_STORE, HOME_GEOID)
 ORDER BY DATE_RANGE_START, ID_STORE, HOME_GEOID;
@@ -83,20 +83,14 @@ SELECT
     v.HOME_GEOID,
     p.POI_GEOID,
     p.CBSAFP,
-    home.INCOME_GROUP AS HOME_INCOME_GROUP,
-    destination.INCOME_GROUP AS POI_INCOME_GROUP,
     SUM(v.VISITORS_FROM_CBG) AS VISITOR_COUNTS,
     SUM(v.DISTANCE_FROM_CBG * v.VISITORS_FROM_CBG)
         / SUM(v.VISITORS_FROM_CBG) AS DISTANCE_FROM_CBG,
     COUNT(*) AS NUM_POIS
-FROM block_group_visits v
+FROM cbg_visits v
 JOIN pois p
     ON v.ID_STORE = p.ID_STORE
-JOIN block_groups home
-    ON v.HOME_GEOID = home.GEOID
-JOIN block_groups destination
-    ON p.POI_GEOID = destination.GEOID
-GROUP BY 1, 2, 3, 4, 5, 6, 7
+GROUP BY 1, 2, 3, 4, 5
 ORDER BY DATE_RANGE_START, HOME_GEOID, POI_GEOID;
 
 

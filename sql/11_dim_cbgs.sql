@@ -1,4 +1,4 @@
-CREATE OR REPLACE TABLE block_groups_geo AS
+CREATE OR REPLACE TABLE cbgs_geo AS
     SELECT * FROM ST_Read('data/tiger2025_bg/tl_2025_01_bg/tl_2025_01_bg.shp')
     UNION ALL BY NAME
     SELECT * FROM ST_Read('data/tiger2025_bg/tl_2025_02_bg/tl_2025_02_bg.shp')
@@ -111,11 +111,13 @@ CREATE OR REPLACE TABLE block_groups_geo AS
     UNION ALL BY NAME
     SELECT * FROM ST_Read('data/tiger2025_bg/tl_2025_78_bg/tl_2025_78_bg.shp');
 
+
 CREATE OR REPLACE TABLE median_household_income AS
     SELECT *
     FROM 'data/acs-5-year-median-household-income/*.parquet';
 
-CREATE OR REPLACE TABLE block_groups AS
+
+CREATE OR REPLACE TABLE cbgs AS
 WITH mhi AS (
     SELECT
         GEOID,
@@ -123,48 +125,54 @@ WITH mhi AS (
         MEDIAN_HH_INCOME_MOE
     FROM median_household_income
     WHERE YEAR_END = 2024
-    ),
-    base AS (
-        SELECT
-            bg.GEOID,
-            bg.OGC_FID,
-            bg.STATEFP,
-            bg.COUNTYFP,
-            bg.ALAND,
-            cc.CBSAFP,
-            cc.CSAFP,
-            mhi.MEDIAN_HH_INCOME,
-            mhi.MEDIAN_HH_INCOME_MOE,
-            bg.GEOM,
-            ST_Centroid(bg.GEOM) AS CENTROID
-        FROM block_groups_geo bg
-        LEFT JOIN cbsa_counties cc USING (STATEFP, COUNTYFP)
-        LEFT JOIN mhi USING (GEOID)
-    ),
-    income_groups AS (
-        SELECT
-            GEOID,
-            NTILE(4) OVER (
-                PARTITION BY CBSAFP
-                ORDER BY MEDIAN_HH_INCOME, GEOID
-            ) AS INCOME_GROUP
-        FROM base
-        WHERE CBSAFP IS NOT NULL
-          AND MEDIAN_HH_INCOME IS NOT NULL
-    )
+),
+base AS (
+    SELECT
+        bg.GEOID,
+        bg.OGC_FID,
+        bg.STATEFP,
+        bg.COUNTYFP,
+        bg.ALAND,
+        cc.CBSAFP,
+        cc.CSAFP,
+        mhi.MEDIAN_HH_INCOME,
+        mhi.MEDIAN_HH_INCOME_MOE,
+        bg.GEOM,
+        ST_Centroid(bg.GEOM) AS CENTROID
+    FROM cbgs_geo bg
+    LEFT JOIN cbsa_counties cc USING (STATEFP, COUNTYFP)
+    LEFT JOIN mhi USING (GEOID)
+),
+income_groups AS (
+    SELECT
+        GEOID,
+        -- BG-count weighted
+        NTILE(4) OVER (
+            PARTITION BY CBSAFP
+            ORDER BY MEDIAN_HH_INCOME, GEOID
+        ) AS INCOME_QUARTILE,
+        NTILE(10) OVER (
+            PARTITION BY CBSAFP
+            ORDER BY MEDIAN_HH_INCOME, GEOID
+        ) AS INCOME_DECILE
+    FROM base
+    WHERE CBSAFP IS NOT NULL
+      AND MEDIAN_HH_INCOME IS NOT NULL
+)
 SELECT
     b.*,
-    i.INCOME_GROUP
+    ig.INCOME_QUARTILE,
+    ig.INCOME_DECILE
 FROM base b
-LEFT JOIN income_groups i USING (GEOID);
+LEFT JOIN income_groups ig USING (GEOID);
 
 
-CREATE INDEX block_groups_geom_idx
-ON block_groups
+CREATE INDEX cbgs_geom_idx
+ON cbgs
 USING RTREE (GEOM);
 
 
-CREATE OR REPLACE VIEW block_groups_cbsa AS
+CREATE OR REPLACE VIEW cbgs_cbsa AS
 SELECT
     bg.*,
     c.CBSA_NAME,
@@ -174,5 +182,5 @@ SELECT
     c.CSA_NAME,
     c.POP_2025 AS CBSA_POP_2025,
     c.POP_RANK_IN_TYPE AS CBSA_POP_RANK
-FROM block_groups bg
+FROM cbgs bg
 LEFT JOIN cbsa c USING (CBSAFP);

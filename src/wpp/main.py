@@ -134,7 +134,7 @@ def run_model(
 
     income_groups = {
         ig: fit_binned(
-            binned.filter(pl.col("POI_INCOME_GROUP") == ig),
+            binned.filter(pl.col("POI_INCOME_QUARTILE") == ig),
             outcome,
             base_bin,
         )
@@ -193,8 +193,9 @@ def run_model(
 if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
 
-    # # CBG analysis
-    # cbgs_weekly = load_cbgs_weekly()
+    # CBG analysis
+    # with db.get_con() as con:
+    #     cbgs_weekly = data.cbgs.load_cbgs_weekly(con)
     # print(cbgs_weekly)
     #
     # for fn, name in [

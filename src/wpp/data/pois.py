@@ -1,19 +1,24 @@
+from typing import Literal
+
 import polars as pl
 from duckdb import DuckDBPyConnection
 
 from wpp import segregation
 from wpp.cache import cache
 
+type IncomeGroupCol = Literal["INCOME_QUARTILE", "INCOME_DECILE"]
+
 
 @cache
 def load_pois_weekly(
     con: DuckDBPyConnection,
     segregation_fn=segregation.compute_segregation,
+    income_group_col: IncomeGroupCol = "INCOME_QUARTILE",
 ) -> pl.DataFrame:
     pois_dim = load_pois(con)
     poi_visits_weekly = load_weekly_poi_visits(con)
     poi_segregation_weekly = load_weekly_poi_segregation(
-        con, segregation_fn=segregation_fn
+        con, segregation_fn=segregation_fn, income_group_col=income_group_col
     )
 
     return pois_dim.join(poi_visits_weekly, on="ID_STORE").join(
@@ -32,13 +37,14 @@ def load_pois(
         c.CBSA_NAME,
         c.CBSA_NAME_FULL,
         p.*,
-        bg.INCOME_GROUP AS POI_INCOME_GROUP,
+        bg.INCOME_QUARTILE AS POI_INCOME_QUARTILE,
+        bg.INCOME_DECILE AS POI_INCOME_DECILE,
         p.SUB_CATEGORY AS NAICS_TITLE,
         COALESCE(nc.CATEGORY, 'Other') AS CATEGORY
     FROM pois p
     JOIN cbsa c
         ON p.CBSAFP = c.CBSAFP
-    JOIN block_groups bg
+    JOIN cbgs bg
         ON p.POI_GEOID = bg.GEOID
     LEFT JOIN naics_categories nc
         ON p.NAICS_CODE = nc.NAICS_CODE
@@ -58,7 +64,7 @@ def load_weekly_poi_visits(
             COUNT(*) AS NUM_HOME_GROUPS,
             SUM(VISITORS_FROM_CBG) AS VISITORS_FROM_CBGS,
             SUM(DISTANCE_FROM_CBG * VISITORS_FROM_CBG) / SUM(VISITORS_FROM_CBG) AS DISTANCE_FROM_CBGS
-        FROM block_group_visits
+        FROM cbg_visits
         GROUP BY DATE_RANGE_START, DATE_RANGE_END, ID_STORE
     )
     SELECT
@@ -95,25 +101,26 @@ def load_weekly_poi_visits(
 def load_weekly_poi_segregation(
     con: DuckDBPyConnection,
     segregation_fn=segregation.compute_segregation,
+    income_group_col: IncomeGroupCol = "INCOME_QUARTILE",
 ) -> pl.DataFrame:
-    group_query = """
+    group_query = f"""
     SELECT
         v.ID_STORE,
         v.DATE_RANGE_START,
         v.DATE_RANGE_END,
-        bg.INCOME_GROUP,
+        bg.{income_group_col} AS INCOME_GROUP,
         SUM(v.VISITORS_FROM_CBG) AS VISITORS_FROM_CBGS
-    FROM block_group_visits v
-    JOIN block_groups bg
+    FROM cbg_visits v
+    JOIN cbgs bg
         ON v.HOME_GEOID = bg.GEOID
     WHERE
         v.VISITORS_FROM_CBG > 0
-        AND bg.INCOME_GROUP IS NOT NULL
+        AND bg.{income_group_col} IS NOT NULL
     GROUP BY
         v.ID_STORE,
         v.DATE_RANGE_START,
         v.DATE_RANGE_END,
-        bg.INCOME_GROUP
+        bg.{income_group_col}
     """
     index = [
         "ID_STORE",
@@ -133,21 +140,22 @@ def load_weekly_poi_segregation(
 def load_static_poi_segregation(
     con: DuckDBPyConnection,
     segregation_fn=segregation.compute_segregation,
+    income_group_col: IncomeGroupCol = "INCOME_QUARTILE",
 ) -> pl.DataFrame:
-    group_query = """
+    group_query = f"""
     SELECT
         v.ID_STORE,
-        bg.INCOME_GROUP,
+        bg.{income_group_col} AS INCOME_GROUP,
         SUM(v.VISITORS_FROM_CBG) AS VISITORS_FROM_CBGS
-    FROM block_group_visits v
-    JOIN block_groups bg
+    FROM cbg_visits v
+    JOIN cbgs bg
         ON v.HOME_GEOID = bg.GEOID
     WHERE
         v.VISITORS_FROM_CBG > 0
-        AND bg.INCOME_GROUP IS NOT NULL
+        AND bg.{income_group_col} IS NOT NULL
     GROUP BY
         v.ID_STORE,
-        bg.INCOME_GROUP
+        bg.{income_group_col}
     """
     index = [
         "ID_STORE",

@@ -3,6 +3,7 @@ from duckdb import DuckDBPyConnection
 
 from wpp import segregation
 from wpp.cache import cache
+from wpp.data.pois import IncomeGroupCol
 
 
 @cache
@@ -40,10 +41,11 @@ def load_cbgs(
         CBSA_TYPE,
         MEDIAN_HH_INCOME,
         MEDIAN_HH_INCOME_MOE,
-        INCOME_GROUP,
+        INCOME_QUARTILE,
+        INCOME_DECILE,
         GEOM,
         CENTROID
-    FROM block_groups_cbsa
+    FROM cbgs_cbsa
     """
 
     return con.sql(query).pl()
@@ -74,21 +76,19 @@ def load_weekly_cbg_visits(
 def load_weekly_cbg_segregation(
     con: DuckDBPyConnection,
     segregation_fn=segregation.compute_segregation,
+    income_group_col: IncomeGroupCol = "INCOME_QUARTILE",
 ) -> pl.DataFrame:
-    query = """
+    query = f"""
     SELECT
         DATE_RANGE_START,
         DATE_RANGE_END,
         HOME_GEOID AS GEOID,
-        POI_INCOME_GROUP AS INCOME_GROUP,
+        bg.{income_group_col} AS INCOME_GROUP,
         SUM(VISITOR_COUNTS) AS VISITOR_COUNTS
-    FROM weekly_od_flows
-    WHERE POI_INCOME_GROUP IS NOT NULL
-    GROUP BY
-        DATE_RANGE_START,
-        DATE_RANGE_END,
-        HOME_GEOID,
-        POI_INCOME_GROUP
+    FROM weekly_od_flows od
+    JOIN cbgs bg ON od.POI_GEOID = bg.GEOID
+    WHERE bg.{income_group_col} IS NOT NULL
+    GROUP BY 1, 2, 3, 4
     """
 
     return segregation_fn(

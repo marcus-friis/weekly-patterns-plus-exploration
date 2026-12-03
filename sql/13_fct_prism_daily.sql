@@ -57,24 +57,19 @@ SELECT
 FROM prism_t_daily
 GROUP BY CELL_ID, DATE_TRUNC('week', DATE);
 
--- CREATE OR REPLACE TABLE cbsa_t_daily AS
--- SELECT
---     cpc.CBSAFP,
---     t.DATE,
---     SUM(t.TMEAN * cpc.INTERSECTION_AREA) / SUM(cpc.INTERSECTION_AREA) AS AVG_TMEAN
--- FROM cbsa_prism_cells cpc
--- JOIN cbsa ON cpc.CBSAFP = cbsa.CBSAFP
--- JOIN prism_t_daily t ON cpc.CELL_ID = t.CELL_ID
--- GROUP BY cpc.CBSAFP, t.DATE
--- ORDER BY t.DATE, cpc.CBSAFP;
---
--- CREATE OR REPLACE TABLE block_group_t_daily AS
--- SELECT
---     bgpc.GEOID,
---     t.DATE,
---     SUM(t.TMEAN * bgpc.INTERSECTION_AREA) / SUM(bgpc.INTERSECTION_AREA) AS AVG_TMEAN
--- FROM block_group_prism_cells bgpc
--- JOIN block_groups bg ON bgpc.GEOID = bg.GEOID
--- JOIN prism_t_daily t ON bgpc.CELL_ID = t.CELL_ID
--- GROUP BY bgpc.GEOID, t.DATE
--- ORDER BY t.DATE, bgpc.GEOID;
+
+CREATE OR REPLACE TABLE cbg_t_weekly AS
+SELECT
+    bgpc.GEOID,
+    t.DATE_RANGE_START,
+    t.DATE_RANGE_END,
+    SUM(bgpc.BG_WEIGHT * t.AVG_TMEAN) AS AVG_TMEAN,
+    SUM(bgpc.BG_WEIGHT * t.AVG_TMIN) AS AVG_TMIN,
+    SUM(bgpc.BG_WEIGHT * t.AVG_TMAX) AS AVG_TMAX,
+    SUM(bgpc.BG_WEIGHT * t.AVG_TMEAN_ANOM) AS AVG_TMEAN_ANOM,
+    SUM(bgpc.BG_WEIGHT * t.AVG_TMIN_ANOM) AS AVG_TMIN_ANOM,
+    SUM(bgpc.BG_WEIGHT * t.AVG_TMAX_ANOM) AS AVG_TMAX_ANOM,
+    SUM(bgpc.BG_WEIGHT) AS TEMPERATURE_COVERAGE
+FROM cbg_prism_cells bgpc
+JOIN prism_t_weekly t USING (CELL_ID)
+GROUP BY 1,2,3;
