@@ -236,25 +236,65 @@ if __name__ == "__main__":
     figure_path.mkdir(parents=True, exist_ok=True)
 
     # CBG analysis
-    # with db.get_con() as con:
-    #     cbgs_weekly = data.cbgs.load_cbgs_weekly(con)
-    # print(cbgs_weekly)
-    #
-    # for fn, name in [
-    #     (
-    #         plotting.descriptive.plot_cbg_week_distributions,
-    #         "cbg-week-distributions",
-    #     ),
-    #     (plotting.descriptive.plot_cbg_week_over_time, "cbg-week-over-time"),
-    #     (plotting.descriptive.plot_cbg_relations, "cbg-week-relations"),
-    # ]:
-    #     fig = fn(cbgs_weekly)
-    #     fig.savefig(figure_path / f"{name}.png", bbox_inches="tight")
-    #     plt.close(fig)
-    #
-    # import sys
-    #
-    # sys.exit(1)
+    with db.get_con() as con:
+        cbgs_weekly = data.cbgs.load_cbgs_weekly(con)
+        cbg_seg_static = data.cbgs.load_static_cbg_segregation(con)
+    print(cbgs_weekly)
+
+    cbgs_agg = data.cbgs.agg_cbgs_weekly(cbgs_weekly).join(
+        cbg_seg_static, on="GEOID", how="left"
+    )
+
+    for fn, name in [
+        (
+            plotting.descriptive.plot_cbg_week_distributions,
+            "cbg-week-distributions",
+        ),
+        (plotting.descriptive.plot_cbg_week_over_time, "cbg-week-over-time"),
+    ]:
+        fig = fn(cbgs_weekly)
+        fig.savefig(figure_path / f"{name}.png", bbox_inches="tight")
+        plt.close(fig)
+
+    fig = plotting.pairwise_density.plot_pairwise_density(
+        cbgs_weekly,
+        col_pairs=[
+            ("VISITOR_COUNTS", "DISTANCE_FROM_CBG"),
+            ("NUM_DESTINATIONS", "DISTANCE_FROM_CBG"),
+            ("NUM_DESTINATIONS", "VISITOR_COUNTS"),
+            ("NUM_DESTINATIONS", "SEGREGATION"),
+            ("DISTANCE_FROM_CBG", "SEGREGATION"),
+            ("AVG_TMAX", "DISTANCE_FROM_CBG"),
+            ("AVG_TMAX_ANOM", "DISTANCE_FROM_CBG"),
+            ("AVG_TMAX", "SEGREGATION"),
+            ("AVG_TMAX_ANOM", "SEGREGATION"),
+        ],
+        linear_cols={"SEGREGATION", "AVG_TMAX", "AVG_TMAX_ANOM"},
+        title="CBG x Week metric relationships",
+    )
+    fig.savefig(figure_path / "cbg-week-relations.png", bbox_inches="tight")
+    plt.close(fig)
+
+    fig = plotting.pairwise_density.plot_pairwise_density(
+        cbgs_agg,
+        col_pairs=[
+            ("VISITOR_COUNTS", "DISTANCE_FROM_CBG"),
+            ("NUM_DESTINATIONS", "DISTANCE_FROM_CBG"),
+            ("NUM_DESTINATIONS", "VISITOR_COUNTS"),
+            ("SEGREGATION", "SEGREGATION_STATIC"),
+            ("NUM_DESTINATIONS", "SEGREGATION_STATIC"),
+            ("DISTANCE_FROM_CBG", "SEGREGATION_STATIC"),
+            ("VISITOR_COUNTS", "SEGREGATION_STATIC"),
+        ],
+        linear_cols={"SEGREGATION", "SEGREGATION_STATIC"},
+        title="CBGs aggregated metric relationships",
+    )
+    fig.savefig(figure_path / "cbgs-aggregated.png", bbox_inches="tight")
+    plt.close(fig)
+
+    import sys
+
+    sys.exit(1)
 
     # POI analysis
     exogs = ["AVG_TMAX_ANOM", "AVG_TMAX", "AVG_TMEAN_ANOM", "AVG_TMEAN"]
