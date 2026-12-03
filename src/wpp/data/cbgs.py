@@ -134,3 +134,58 @@ def load_weekly_cbg_segregation(
         group_col="INCOME_GROUP",
         count_col="VISITOR_COUNTS",
     )
+
+
+@cache
+def load_static_cbg_segregation(
+    con: DuckDBPyConnection,
+    segregation_fn=segregation.compute_segregation,
+    income_group_col: IncomeGroupCol = "INCOME_QUARTILE",
+) -> pl.DataFrame:
+    query = f"""
+    SELECT
+        od.HOME_GEOID AS GEOID,
+        bg.{income_group_col} AS INCOME_GROUP,
+        SUM(od.VISITOR_COUNTS) AS VISITOR_COUNTS
+    FROM weekly_od_flows od
+    JOIN cbgs bg ON od.POI_GEOID = bg.GEOID
+    WHERE
+        od.VISITOR_COUNTS > 0
+        AND bg.{income_group_col} IS NOT NULL
+    GROUP BY 1, 2
+    """
+
+    return segregation_fn(
+        con.sql(query).pl(lazy=True),
+        index=["GEOID"],
+        group_col="INCOME_GROUP",
+        count_col="VISITOR_COUNTS",
+    ).rename({"SEGREGATION": "SEGREGATION_STATIC"})
+
+
+def agg_cbgs_weekly(
+    cbgs_weekly: pl.DataFrame,
+    by: str | list[str] = "GEOID",
+    bonus_expr: list[pl.Expr] | None = None,
+) -> pl.DataFrame:
+    if bonus_expr is None:
+        bonus_expr = []
+    return cbgs_weekly.group_by(by).agg(
+        pl.col("VISITOR_COUNTS").sum(),
+        pl.col("DISTANCE_FROM_CBG").mean(),
+        (
+            (pl.col("DISTANCE_FROM_CBG") * pl.col("VISITOR_COUNTS")).sum()
+            / pl.col("VISITOR_COUNTS").sum()
+        ).alias("W_DISTANCE_FROM_CBG"),
+        pl.col("NUM_DESTINATIONS").mean(),
+        pl.col("SEGREGATION").mean(),
+        pl.col("AVG_TMEAN").mean(),
+        pl.col("AVG_TMIN").mean(),
+        pl.col("AVG_TMAX").mean(),
+        pl.col("AVG_TMEAN_ANOM").mean(),
+        pl.col("AVG_TMIN_ANOM").mean(),
+        pl.col("AVG_TMAX_ANOM").mean(),
+        pl.col("AREA_WEIGHT_SUM").mean(),
+        pl.col("GEOID").n_unique().alias("NUM_CBGS"),
+        *bonus_expr,
+    )
