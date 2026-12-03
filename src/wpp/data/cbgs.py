@@ -59,22 +59,7 @@ def load_weekly_cbg_visits(
         DATE_RANGE_END,
         HOME_GEOID AS GEOID,
         SUM(VISITOR_COUNTS) AS VISITOR_COUNTS,
-        SUM(
-            DISTANCE_FROM_CBG
-            * VISITOR_COUNTS
-            * DISTANCE_COVERAGE
-        )
-        / NULLIF(
-            SUM(VISITOR_COUNTS * DISTANCE_COVERAGE),
-            0
-        ) AS DISTANCE_FROM_CBG,
-        SUM(
-            VISITOR_COUNTS * DISTANCE_COVERAGE
-        )
-        / NULLIF(
-            SUM(VISITOR_COUNTS),
-            0
-        ) AS DISTANCE_COVERAGE,
+        SUM(DISTANCE_FROM_CBG * VISITOR_COUNTS) / SUM(VISITOR_COUNTS) AS DISTANCE_FROM_CBG,
         COUNT(DISTINCT POI_GEOID) AS NUM_DESTINATIONS
     FROM weekly_od_flows
     GROUP BY
