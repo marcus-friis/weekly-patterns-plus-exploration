@@ -137,7 +137,6 @@ base AS (
         cc.CSAFP,
         mhi.MEDIAN_HH_INCOME,
         mhi.MEDIAN_HH_INCOME_MOE,
-        bg.TOT_POP,
         bg.GEOM,
         ST_Centroid(bg.GEOM) AS CENTROID
     FROM cbgs_geo bg
