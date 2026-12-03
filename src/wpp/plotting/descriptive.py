@@ -415,27 +415,259 @@ def plot_poi_week_over_time(pois_weekly: pl.DataFrame) -> Figure:
     return fig
 
 
-def plot_poi_relations(pois: pl.DataFrame) -> Figure:
-    fig, axes = plt.subplots(2, 4, layout="constrained", figsize=(12, 6))
-    axes = axes.flatten()
+def plot_cbgs_weekly(cbgs_weekly: pl.DataFrame) -> Figure:
+    """Plot CBG coverage and mean outbound mobility metrics by week."""
 
-    linear_cols = {"SEGREGATION", "MEDIAN_DWELL"}  # everything else is log-scaled
-
-    df = pois.with_columns(
-        pl.col(
-            "VISITOR_COUNTS", "VISITORS_FROM_CBGS", "SEGREGATION", "MEDIAN_DWELL"
-        ).cast(pl.Float64)
+    _require_columns(
+        cbgs_weekly,
+        [
+            "DATE_RANGE_START",
+            "GEOID",
+            "VISITOR_COUNTS",
+            "DISTANCE_FROM_CBG",
+            "NUM_DESTINATIONS",
+            "SEGREGATION",
+        ],
     )
 
+    agg = (
+        cbgs_weekly.group_by("DATE_RANGE_START")
+        .agg(
+            pl.len().alias("NUM_ROWS"),
+            pl.col("GEOID").n_unique().alias("NUM_CBGS"),
+            pl.col("VISITOR_COUNTS").sum().alias("VISITOR_COUNTS"),
+            pl.col("VISITOR_COUNTS").median().alias("MEDIAN_VISITOR_COUNTS"),
+            pl.col("DISTANCE_FROM_CBG").mean().alias("MEAN_DISTANCE"),
+            pl.col("NUM_DESTINATIONS").mean().alias("MEAN_NUM_DESTINATIONS"),
+            pl.col("SEGREGATION").mean().alias("MEAN_EXPERIENCED_SEGREGATION"),
+            (
+                (pl.col("SEGREGATION") * pl.col("VISITOR_COUNTS")).sum()
+                / pl.col("VISITOR_COUNTS").sum()
+            ).alias("WEIGHTED_EXPERIENCED_SEGREGATION"),
+        )
+        .sort("DATE_RANGE_START")
+    )
+
+    fig, axes = plt.subplots(
+        4,
+        2,
+        figsize=(12, 12),
+        sharex=True,
+        constrained_layout=True,
+    )
+
+    plots = [
+        ("NUM_ROWS", "Rows"),
+        ("NUM_CBGS", "Unique CBGs"),
+        ("VISITOR_COUNTS", "Total outbound visitors"),
+        ("MEDIAN_VISITOR_COUNTS", "Median visitors per CBG"),
+        ("MEAN_DISTANCE", "Mean distance"),
+        ("MEAN_NUM_DESTINATIONS", "Mean destinations"),
+        (
+            "MEAN_EXPERIENCED_SEGREGATION",
+            "Mean experienced segregation",
+        ),
+        (
+            "WEIGHTED_EXPERIENCED_SEGREGATION",
+            "Visitor-weighted experienced segregation",
+        ),
+    ]
+
+    for ax, (column, title) in zip(axes.flat, plots):
+        ax.plot(
+            agg["DATE_RANGE_START"],
+            agg[column],
+        )
+        ax.set_title(title)
+        ax.grid(alpha=0.15)
+
+    axes[2, 0].set_ylabel("Distance (m)")
+    axes[2, 1].set_ylabel("Destination CBGs")
+    axes[3, 0].set_ylabel("Segregation")
+    axes[3, 1].set_ylabel("Segregation")
+
+    fig.suptitle("Aggregate CBG mobility over time")
+
+    sns.despine(fig=fig)
+
+    return fig
+
+
+def plot_cbg_week_distributions(cbgs_weekly: pl.DataFrame) -> Figure:
+    def overlay_hist(ax, df, cols, labels, log_x=False, log_y=False, bins=20):
+        data = []
+        for c in cols:
+            x = df[c].cast(pl.Float64).to_numpy()  # nulls -> NaN
+            data.append(x[np.isfinite(x)])
+        allv = np.concatenate(data)
+        if log_x:
+            allv = allv[allv > 0]
+            edges = np.geomspace(allv.min(), allv.max(), bins + 1)
+            ax.set_xscale("log")
+        else:
+            edges = np.linspace(allv.min(), allv.max(), bins + 1)
+        for i, (d, lab) in enumerate(zip(data, labels)):
+            ax.hist(d, bins=edges, alpha=0.6, color=f"C{i}", label=lab)
+        if log_y:
+            ax.set_yscale("log")
+        if len(cols) > 1:
+            ax.legend(frameon=False)
+
+    fig, axes = plt.subplots(2, 2, figsize=(8, 6))
+    overlay_hist(
+        axes[0, 0],
+        cbgs_weekly,
+        ["VISITOR_COUNTS"],
+        ["VISITOR_COUNTS"],
+        log_x=True,
+        log_y=True,
+    )
+    axes[0, 0].set_title("Visitors")
+    axes[0, 0].set_xlabel("Visitors per week")
+
+    overlay_hist(
+        axes[0, 1],
+        cbgs_weekly,
+        ["DISTANCE_FROM_CBG"],
+        ["DISTANCE_FROM_CBG"],
+        log_x=True,
+        log_y=True,
+    )
+    axes[0, 1].set_title("Distance from home")
+    axes[0, 1].set_xlabel("Distance (m)")
+
+    overlay_hist(axes[1, 1], cbgs_weekly, ["SEGREGATION"], ["Segregation"])
+    axes[1, 1].set_title("Segregation")
+    axes[1, 1].set_xlabel("Index")
+
+    # overlay_hist(
+    #     axes[0, 2],
+    #     pois_weekly,
+    #     ["AVG_TMEAN", "AVG_TMIN", "AVG_TMAX"],
+    #     ["TMEAN", "TMIN", "TMAX"],
+    # )
+    # axes[0, 2].set_title("Weekly average temperature")
+    # axes[0, 2].set_xlabel("°C")
+    #
+    # overlay_hist(
+    #     axes[1, 2],
+    #     pois_weekly,
+    #     ["AVG_TMEAN_ANOM", "AVG_TMIN_ANOM", "AVG_TMAX_ANOM"],
+    #     ["TMEAN", "TMIN", "TMAX"],
+    # )
+    # axes[1, 2].set_title("Weekly average temperature anomaly")
+    # axes[1, 2].set_xlabel("°C")
+
+    overlay_hist(
+        axes[1, 0],
+        cbgs_weekly.with_columns(pl.col("NUM_DESTINATIONS").fill_null(0)),
+        ["NUM_DESTINATIONS"],
+        ["Number of CBGS"],
+        log_y=True,
+    )
+    axes[1, 0].set_title("Number of CBGS")
+    axes[1, 0].set_xlabel("Count")
+
+    for ax in axes.flatten():
+        sns.despine(ax=ax)
+    for ax in axes[:, 0]:
+        ax.set_ylabel("Count")
+
+    fig.suptitle(r"Distributions per CBG $\times$ week")
+    fig.tight_layout()
+    return fig
+
+
+def plot_cbg_week_over_time(cbgs_weekly: pl.DataFrame) -> Figure:
+    def plot_lines(ax, df, cols, labels):
+        for i, (c, lab) in enumerate(zip(cols, labels)):
+            ax.plot(df["DATE_RANGE_START"], df[c], color=f"C{i}", label=lab)
+        if len(cols) > 1:
+            ax.legend(frameon=False)
+        ax.grid(alpha=0.15)
+
+    fig, axes = plt.subplots(2, 2, figsize=(12, 5), sharex=True)
+    df = (
+        cbgs_weekly.group_by("DATE_RANGE_START")
+        .agg(
+            pl.col("GEOID").n_unique().alias("NUM_CBGS"),
+            pl.col("NUM_DESTINATIONS").is_not_null().sum().alias("NUM_DESTINATIONS"),
+            pl.col("VISITOR_COUNTS").sum().alias("VISITOR_COUNTS"),
+            pl.col("DISTANCE_FROM_CBG").mean().alias("MEAN_DISTANCE_FROM_CBG"),
+            pl.col("SEGREGATION").mean().alias("MEAN_SEGREGATION"),
+            (
+                (pl.col("SEGREGATION") * pl.col("VISITOR_COUNTS")).sum()
+                / pl.col("VISITOR_COUNTS").sum()
+            ).alias("W_MEAN_SEGREGATION"),
+            # pl.col(
+            #     [
+            #         "AVG_TMEAN",
+            #         "AVG_TMIN",
+            #         "AVG_TMAX",
+            #         "AVG_TMEAN_ANOM",
+            #         "AVG_TMIN_ANOM",
+            #         "AVG_TMAX_ANOM",
+            #     ]
+            # ).mean(),
+        )
+        .sort("DATE_RANGE_START")
+    )
+
+    plot_lines(axes[0, 0], df, ["NUM_CBGS"], ["NUM_CBGS"])
+    axes[0, 0].set_title("#CBGs")
+    plot_lines(
+        axes[0, 1],
+        df,
+        ["VISITOR_COUNTS"],
+        ["VISITOR_COUNTS"],
+    )
+    axes[0, 1].set_title("Mean visitors")
+    plot_lines(
+        axes[1, 0],
+        df,
+        ["MEAN_DISTANCE_FROM_CBG"],
+        ["MEAN_DISTANCE_FROM_CBG"],
+    )
+    axes[1, 0].set_title("Mean distance")
+    plot_lines(
+        axes[1, 1],
+        df,
+        ["MEAN_SEGREGATION", "W_MEAN_SEGREGATION"],
+        ["Unweighted", "Weighted"],
+    )
+    axes[1, 1].set_title("Mean segregation")
+
+    # plot_lines(
+    #     axes[0, 2], df, ["AVG_TMEAN", "AVG_TMIN", "AVG_TMAX"], ["TMEAN", "TMIN", "TMAX"]
+    # )
+    # axes[0, 2].set_title("Mean temperature")
+    # plot_lines(
+    #     axes[1, 2],
+    #     df,
+    #     ["AVG_TMEAN_ANOM", "AVG_TMIN_ANOM", "AVG_TMAX_ANOM"],
+    #     ["TMEAN", "TMIN", "TMAX"],
+    # )
+    # axes[1, 2].set_title("Mean temperature anomaly")
+
+    sns.despine(fig=fig)
+    fig.suptitle(r"Aggregate CBG over time")
+    fig.tight_layout()
+
+    return fig
+
+
+def plot_cbg_relations(cbgs: pl.DataFrame) -> Figure:
+    fig, axes = plt.subplots(2, 2, layout="constrained", figsize=(8, 6))
+    axes = axes.flatten()
+
+    linear_cols = {"SEGREGATION"}  # everything else is log-scaled
+
+    df = cbgs.with_columns(pl.col("VISITOR_COUNTS", "SEGREGATION").cast(pl.Float64))
+
     col_pairs = [
-        ("VISITOR_COUNTS", "VISITORS_FROM_CBGS"),
-        ("DISTANCE_FROM_HOME", "DISTANCE_FROM_CBGS"),
-        ("DISTANCE_FROM_HOME", "VISITOR_COUNTS"),
-        ("DISTANCE_FROM_CBGS", "VISITORS_FROM_CBGS"),
-        ("VISITORS_FROM_CBGS", "SEGREGATION"),
-        ("DISTANCE_FROM_CBGS", "SEGREGATION"),
-        ("DISTANCE_FROM_HOME", "MEDIAN_DWELL"),
-        ("SEGREGATION", "MEDIAN_DWELL"),
+        ("DISTANCE_FROM_CBG", "VISITOR_COUNTS"),
+        ("VISITOR_COUNTS", "SEGREGATION"),
+        ("DISTANCE_FROM_CBG", "SEGREGATION"),
     ]
 
     def scale(col: str) -> str:

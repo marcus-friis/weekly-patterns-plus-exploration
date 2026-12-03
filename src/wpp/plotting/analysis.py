@@ -4,111 +4,15 @@ import matplotlib.pyplot as plt
 import numpy as np
 import polars as pl
 import seaborn as sns
-from adjustText import adjust_text
 from matplotlib.figure import Figure
-from matplotlib.lines import Line2D
 
-from wpp.config import LABEL_CATEGORIES, PALETTE
+from wpp.config import PALETTE
 from wpp.utils import project_root
 
 
 def _save_figure(fig: Figure, path: Path, *, dpi: int = 200) -> None:
     fig.savefig(path, dpi=dpi, bbox_inches="tight")
     plt.close(fig)
-
-
-def plot_categories(categories: pl.DataFrame) -> Figure:
-    categories = categories.with_columns(
-        pl.col("CATEGORY").replace_strict(PALETTE, default="#4C78A8").alias("COLOR"),
-        pl.col("CATEGORY").str.replace_all("_", " ").alias("CATEGORY_LABEL"),
-    )
-    other = categories.filter(pl.col("CATEGORY") == "Other")
-    main = categories.filter(pl.col("CATEGORY") != "Other")
-    labels = main.filter(pl.col("CATEGORY").is_in(LABEL_CATEGORIES))
-    legend_data = (
-        main.select("CATEGORY", "CATEGORY_LABEL", "COLOR").unique().sort("CATEGORY")
-    )
-    other_pdf, main_pdf = other.to_pandas(), main.to_pandas()
-
-    fig, axes = plt.subplots(
-        1, 2, figsize=(16, 8), dpi=400, sharey=True, constrained_layout=True
-    )
-    for ax, (x, title) in zip(
-        axes,
-        [
-            ("VISITS_FROM_CBGS", "Visitors vs segregation"),
-            ("DISTANCE_FROM_CBGS", "Distance vs segregation"),
-        ],
-    ):
-        if not other.is_empty():
-            sns.scatterplot(
-                data=other_pdf,
-                x=x,
-                y="SEGREGATION",
-                size="NUM_POIS",
-                sizes=(30, 350),
-                color=PALETTE["Other"],
-                alpha=0.20,
-                linewidth=0,
-                legend=False,
-                zorder=1,
-                ax=ax,
-            )
-        sns.scatterplot(
-            data=main_pdf,
-            x=x,
-            y="SEGREGATION",
-            hue="CATEGORY",
-            size="NUM_POIS",
-            sizes=(30, 350),
-            palette=PALETTE,
-            alpha=0.95,
-            edgecolor="white",
-            linewidth=1,
-            legend=False,
-            zorder=5,
-            ax=ax,
-        )
-        texts = [
-            ax.text(
-                row[x], row["SEGREGATION"], row["NAICS_TITLE"], fontsize=7, zorder=20
-            )
-            for row in labels.select(x, "SEGREGATION", "NAICS_TITLE").iter_rows(
-                named=True
-            )
-        ]
-        adjust_text(
-            texts,
-            ax=ax,
-            arrowprops={"arrowstyle": "-", "color": "0.3", "lw": 0.5, "alpha": 0.6},
-            expand=(1.15, 1.15),
-        )
-        ax.set(title=title, xscale="log", ylabel="Segregation")
-        ax.grid(alpha=0.15)
-
-    handles = [
-        Line2D(
-            [0],
-            [0],
-            marker="o",
-            linestyle="",
-            markerfacecolor=row["COLOR"],
-            markeredgecolor="white",
-            markeredgewidth=0.75,
-            markersize=8,
-            label=row["CATEGORY_LABEL"],
-        )
-        for row in legend_data.iter_rows(named=True)
-    ]
-    fig.legend(
-        handles=handles,
-        title="Category",
-        loc="center left",
-        bbox_to_anchor=(1.02, 0.5),
-        frameon=False,
-    )
-    sns.despine(fig=fig)
-    return fig
 
 
 def plot_categories_weekly_linechart(categories_weekly: pl.DataFrame) -> Figure:
@@ -317,7 +221,6 @@ def plot_weekly_msa_segregation(pois_weekly: pl.DataFrame) -> Figure:
 def plot_all(
     *,
     pois: pl.DataFrame | None = None,
-    categories: pl.DataFrame | None = None,
     pois_weekly: pl.DataFrame | None = None,
     categories_weekly: pl.DataFrame | None = None,
     temperature_correlations: pl.DataFrame | None = None,
@@ -325,10 +228,6 @@ def plot_all(
 ) -> None:
     base_path = base_path or project_root() / "figures" / "analysis"
     base_path.mkdir(parents=True, exist_ok=True)
-    if categories is not None:
-        _save_figure(
-            plot_categories(categories), base_path / "category_segregation.pdf", dpi=400
-        )
     if pois is not None:
         _save_figure(plot_relationships(pois), base_path / "poi_relationships.pdf")
     if categories_weekly is not None:

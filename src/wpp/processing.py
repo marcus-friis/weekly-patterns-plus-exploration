@@ -60,7 +60,7 @@ def parse_visits_by_day(col: str) -> pl.Expr:
 
 if __name__ == "__main__":
     data_path = DATA_DIR / "ny-weekly-patterns-plus"
-    lf = data.load_weekly_patterns_plus_parquet(data_path)
+    lf = data.raw.load_weekly_patterns_plus_parquet(data_path)
 
     poi_cols = [
         "ID_STORE",

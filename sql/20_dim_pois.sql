@@ -14,7 +14,9 @@ WITH p AS (
     FROM read_parquet('data/filtered-wpp/pois/*/*.parquet', union_by_name=false)
     ORDER BY ID_STORE
 )
-SELECT p.*, pc.CELL_ID AS CELL_ID
+SELECT
+    p.*,
+    pc.CELL_ID
 FROM p
 LEFT JOIN prism_cells pc
-  ON ST_Intersects(ST_Transform(p.GEOM, 'EPSG:4326', 'EPSG:4269'), pc.GEOM);
+    ON ST_Intersects(p.GEOM, pc.GEOM);

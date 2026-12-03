@@ -13,11 +13,12 @@ def compute_segregation(
 ) -> pl.DataFrame:
     inv_n = 1 / n_groups
     norm = 1 / (2 * (1 - inv_n))
+
     n = pl.col("_n")
 
     return (
         df.lazy()
-        .group_by(*index, group_col)
+        .group_by([*index, group_col])
         .agg(pl.col(count_col).sum().cast(pl.Float64).alias("_n"))
         .filter(n > 0)
         .with_columns((n / n.sum().over(index)).alias("_tau"))
@@ -38,16 +39,14 @@ def compute_entropy_segregation(
     count_col: str = "VISITOR_COUNTS",
     n_groups: int = N_GROUPS,
 ) -> pl.DataFrame:
-
     tau_cols = [f"TAU_{i}" for i in range(1, n_groups + 1)]
 
     return (
         df.pivot(
-            group_col,
+            on=group_col,
             index=index,
             values=count_col,
             aggregate_function="sum",
-            column_naming="combine",
         )
         .fill_null(0)
         .with_columns(
