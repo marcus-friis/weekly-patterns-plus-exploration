@@ -107,11 +107,14 @@ def run(
                 ("DISTANCE_FROM_CBGS", "SEGREGATION"),
                 ("DISTANCE_FROM_HOME", "MEDIAN_DWELL"),
                 ("SEGREGATION", "MEDIAN_DWELL"),
+                ("AVG_TMAX", "SEGREGATION"),
+                ("AVG_TMAX_ANOM", "SEGREGATION"),
+                ("AVG_TMAX", "DISTANCE_FROM_CBGS"),
+                ("AVG_TMAX_ANOM", "DISTANCE_FROM_CBGS"),
+                ("AVG_TMAX", "DISTANCE_FROM_HOME"),
+                ("AVG_TMAX_ANOM", "DISTANCE_FROM_HOME"),
             ],
-            linear_cols={
-                "SEGREGATION",
-                "MEDIAN_DWELL",
-            },
+            linear_cols={"SEGREGATION", "MEDIAN_DWELL", "AVG_TMAX", "AVG_TMAX_ANOM"},
             title="POI x Week metric relationships",
         )
         fig.savefig(out / "poi-week-relations.png", bbox_inches="tight")
