@@ -14,6 +14,7 @@ sns.set_theme(style="ticks")
 type FilterType = pl.Expr | tuple[pl.Expr, ...]
 
 SEASONS: dict[str, set[int]] = {"Summer": {6, 7, 8}, "Winter": {1, 2, 12}}
+INCOME_QUARTILES: dict[str, set[int]] = {"low": {1}, "high": {4}}
 MODEL_COLS = ["ID_STORE", "DATE_RANGE_START", "TBIN", "CELL_ID"]
 
 
@@ -72,7 +73,9 @@ def run(
         print(f"[{filter_name}] no rows after filtering, skipping")
         return
 
-    # pois_agg = data.pois.agg_pois_weekly(pois_weekly)
+    pois_agg = data.pois.agg_pois_weekly(pois_weekly).join(
+        poi_seg_static, on="ID_STORE", how="left"
+    )
     categories = data.pois.agg_pois_weekly(
         pois_weekly.join(poi_seg_static, on="ID_STORE", how="left"),
         by=["CATEGORY", "NAICS_TITLE"],
@@ -88,14 +91,49 @@ def run(
                 "poi-week-distributions",
             ),
             (plotting.descriptive.plot_poi_week_over_time, "poi-week-over-time"),
-            (plotting.descriptive.plot_poi_relations, "poi-week-relations"),
         ]:
             fig = fn(pois_weekly)
             fig.savefig(out / f"{name}.png", bbox_inches="tight")
             plt.close(fig)
 
+        fig = plotting.pairwise_density.plot_pairwise_density(
+            pois_weekly,
+            col_pairs=[
+                ("VISITOR_COUNTS", "VISITORS_FROM_CBGS"),
+                ("DISTANCE_FROM_HOME", "DISTANCE_FROM_CBGS"),
+                ("DISTANCE_FROM_HOME", "VISITOR_COUNTS"),
+                ("DISTANCE_FROM_CBGS", "VISITORS_FROM_CBGS"),
+                ("VISITORS_FROM_CBGS", "SEGREGATION"),
+                ("DISTANCE_FROM_CBGS", "SEGREGATION"),
+                ("DISTANCE_FROM_HOME", "MEDIAN_DWELL"),
+                ("SEGREGATION", "MEDIAN_DWELL"),
+            ],
+            linear_cols={
+                "SEGREGATION",
+                "MEDIAN_DWELL",
+            },
+            title="POI x Week metric relationships",
+        )
+        fig.savefig(out / "poi-week-relations.png", bbox_inches="tight")
+        plt.close(fig)
+
         # plot pois all time
-        fig = plotting.descriptive.plot_poi_relations(pois_agg)
+        fig = plotting.pairwise_density.plot_pairwise_density(
+            pois_agg,
+            col_pairs=[
+                ("VISITOR_COUNTS", "VISITORS_FROM_CBGS"),
+                ("DISTANCE_FROM_HOME", "DISTANCE_FROM_CBGS"),
+                ("SEGREGATION", "SEGREGATION_STATIC"),
+                ("DISTANCE_FROM_HOME", "VISITOR_COUNTS"),
+                ("DISTANCE_FROM_CBGS", "VISITORS_FROM_CBGS"),
+                ("VISITORS_FROM_CBGS", "SEGREGATION_STATIC"),
+                ("DISTANCE_FROM_CBGS", "SEGREGATION_STATIC"),
+                ("DISTANCE_FROM_HOME", "MEDIAN_DWELL"),
+                ("SEGREGATION_STATIC", "MEDIAN_DWELL"),
+            ],
+            linear_cols={"SEGREGATION", "SEGREGATION_STATIC", "MEDIAN_DWELL"},
+            title="Aggregated metric relationships",
+        )
         fig.savefig(out / "pois-aggregated.png", bbox_inches="tight")
         plt.close(fig)
 
@@ -192,6 +230,7 @@ def run_model(
 
 if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
+    figure_path.mkdir(parents=True, exist_ok=True)
 
     # CBG analysis
     # with db.get_con() as con:
@@ -215,8 +254,8 @@ if __name__ == "__main__":
     # sys.exit(1)
 
     # POI analysis
-    exogs = ["AVG_TMAX_ANOM", "AVG_TMAX"]
-    outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION", "VISITOR_COUNTS"]
+    exogs = ["AVG_TMAX_ANOM", "AVG_TMAX", "AVG_TMEAN_ANOM", "AVG_TMEAN"]
+    outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION"]
 
     def poi_filter(min_groups: int, min_visitors: int) -> tuple[pl.Expr, ...]:
         return (
@@ -227,20 +266,15 @@ if __name__ == "__main__":
 
     filters: dict[str, FilterType] = {
         "all": pl.lit(True),
-        "groups5_visitors100": poi_filter(5, 100),
-        "groups10_visitors200": poi_filter(10, 200),
-        "groups20_visitors400": poi_filter(20, 400),
-        "groups20_visitors1000": poi_filter(20, 1000),
+        # "groups5_visitors100": poi_filter(5, 100),
+        # "groups10_visitors200": poi_filter(10, 200),
+        # "groups20_visitors400": poi_filter(20, 400),
+        # "groups20_visitors1000": poi_filter(20, 1000),
     }
 
-    figure_path.mkdir(parents=True, exist_ok=True)
     with db.get_con() as con:
         pois_weekly = data.pois.load_pois_weekly(con)
         poi_seg_static = data.pois.load_static_poi_segregation(con)
-
-    pois_agg = data.pois.agg_pois_weekly(pois_weekly).join(
-        poi_seg_static, on="ID_STORE"
-    )
 
     for name, f in filters.items():
         run(
@@ -252,5 +286,5 @@ if __name__ == "__main__":
             figure_path=figure_path,
             filter_name=name,
             plot_descriptive=True,
-            run_models=True,
+            run_models=False,
         )
