@@ -56,18 +56,51 @@ def load_weekly_cbg_visits(
     con: DuckDBPyConnection,
 ) -> pl.DataFrame:
     query = """
+    WITH cbg_t_weekly AS (
+        SELECT
+            t.DATE_RANGE_START,
+            t.DATE_RANGE_END,
+            cpc.GEOID,
+            SUM(cpc.BG_WEIGHT * t.AVG_TMAX)       AS AVG_TMAX,
+            SUM(cpc.BG_WEIGHT * t.AVG_TMEAN)      AS AVG_TMEAN,
+            SUM(cpc.BG_WEIGHT * t.AVG_TMIN)       AS AVG_TMIN,
+            SUM(cpc.BG_WEIGHT * t.AVG_TMAX_ANOM)  AS AVG_TMAX_ANOM,
+            SUM(cpc.BG_WEIGHT * t.AVG_TMEAN_ANOM) AS AVG_TMEAN_ANOM,
+            SUM(cpc.BG_WEIGHT * t.AVG_TMIN_ANOM)  AS AVG_TMIN_ANOM,
+            SUM(cpc.BG_WEIGHT)                    AS AREA_WEIGHT_SUM
+        FROM cbg_prism_cells cpc
+        JOIN prism_t_weekly t USING (CELL_ID)
+        GROUP BY 1, 2, 3
+    ),
+    od_agg AS (
+        SELECT
+            DATE_RANGE_START,
+            DATE_RANGE_END,
+            HOME_GEOID AS GEOID,
+            SUM(VISITOR_COUNTS) AS VISITOR_COUNTS,
+            SUM(DISTANCE_FROM_CBG * VISITOR_COUNTS) / SUM(VISITOR_COUNTS) AS DISTANCE_FROM_CBG,
+            COUNT(DISTINCT POI_GEOID) AS NUM_DESTINATIONS
+        FROM weekly_od_flows
+        GROUP BY 1, 2, 3
+    )
     SELECT
-        DATE_RANGE_START,
-        DATE_RANGE_END,
-        HOME_GEOID AS GEOID,
-        SUM(VISITOR_COUNTS) AS VISITOR_COUNTS,
-        SUM(DISTANCE_FROM_CBG * VISITOR_COUNTS) / SUM(VISITOR_COUNTS) AS DISTANCE_FROM_CBG,
-        COUNT(DISTINCT POI_GEOID) AS NUM_DESTINATIONS
-    FROM weekly_od_flows
-    GROUP BY
-        DATE_RANGE_START,
-        DATE_RANGE_END,
-        HOME_GEOID
+        od.DATE_RANGE_START,
+        od.DATE_RANGE_END,
+        od.GEOID,
+        od.VISITOR_COUNTS,
+        od.DISTANCE_FROM_CBG,
+        od.NUM_DESTINATIONS,
+        t.AVG_TMAX,
+        t.AVG_TMEAN,
+        t.AVG_TMIN,
+        t.AVG_TMAX_ANOM,
+        t.AVG_TMEAN_ANOM,
+        t.AVG_TMIN_ANOM,
+        t.AREA_WEIGHT_SUM
+    FROM od_agg od
+    LEFT JOIN cbg_t_weekly t
+        ON od.GEOID = t.GEOID
+       AND od.DATE_RANGE_START = t.DATE_RANGE_START;
     """
     return con.sql(query).pl()
 
