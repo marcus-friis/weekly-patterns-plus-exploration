@@ -111,52 +111,11 @@ CREATE OR REPLACE TABLE cbgs_geo AS
     UNION ALL BY NAME
     SELECT * FROM ST_Read('data/tiger2025_bg/tl_2025_78_bg/tl_2025_78_bg.shp');
 
+
 CREATE OR REPLACE TABLE median_household_income AS
     SELECT *
     FROM 'data/acs-5-year-median-household-income/*.parquet';
 
-CREATE OR REPLACE TABLE cbgs AS
-WITH mhi AS (
-    SELECT
-        GEOID,
-        MEDIAN_HH_INCOME,
-        MEDIAN_HH_INCOME_MOE
-    FROM median_household_income
-    WHERE YEAR_END = 2024
-    ),
-    base AS (
-        SELECT
-            bg.GEOID,
-            bg.OGC_FID,
-            bg.STATEFP,
-            bg.COUNTYFP,
-            bg.ALAND,
-            cc.CBSAFP,
-            cc.CSAFP,
-            mhi.MEDIAN_HH_INCOME,
-            mhi.MEDIAN_HH_INCOME_MOE,
-            bg.GEOM,
-            ST_Centroid(bg.GEOM) AS CENTROID
-        FROM cbgs_geo bg
-        LEFT JOIN cbsa_counties cc USING (STATEFP, COUNTYFP)
-        LEFT JOIN mhi USING (GEOID)
-    ),
-    income_groups AS (
-        SELECT
-            GEOID,
-            NTILE(4) OVER (
-                PARTITION BY CBSAFP
-                ORDER BY MEDIAN_HH_INCOME, GEOID
-            ) AS INCOME_GROUP
-        FROM base
-        WHERE CBSAFP IS NOT NULL
-          AND MEDIAN_HH_INCOME IS NOT NULL
-    )
-SELECT
-    b.*,
-    i.INCOME_GROUP
-FROM base b
-LEFT JOIN income_groups i USING (GEOID);
 
 CREATE OR REPLACE TABLE cbgs AS
 WITH mhi AS (
@@ -200,46 +159,13 @@ income_groups AS (
     FROM base
     WHERE CBSAFP IS NOT NULL
       AND MEDIAN_HH_INCOME IS NOT NULL
-),
-population_weighted AS (
-    SELECT
-        GEOID,
-        CEIL(
-            4.0 * POP_SHARE
-        )::UTINYINT AS POP_WEIGHTED_QUARTILE,
-        CEIL(
-            10.0 * POP_SHARE
-        )::UTINYINT AS POP_WEIGHTED_DECILE
-    FROM (
-        SELECT
-            GEOID,
-            CBSAFP,
-            (
-                SUM(TOT_POP) OVER (
-                    PARTITION BY CBSAFP
-                    ORDER BY MEDIAN_HH_INCOME, GEOID
-                    ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW
-                )::DOUBLE
-            )
-            /
-            SUM(TOT_POP) OVER (
-                PARTITION BY CBSAFP
-            ) AS POP_SHARE
-        FROM base
-        WHERE CBSAFP IS NOT NULL
-          AND MEDIAN_HH_INCOME IS NOT NULL
-          AND TOT_POP > 0
-    )
 )
 SELECT
     b.*,
     ig.INCOME_QUARTILE,
-    ig.INCOME_DECILE,
-    pw.POP_WEIGHTED_QUARTILE,
-    pw.POP_WEIGHTED_DECILE
+    ig.INCOME_DECILE
 FROM base b
-LEFT JOIN income_groups ig USING (GEOID)
-LEFT JOIN population_weighted pw USING (GEOID);
+LEFT JOIN income_groups ig USING (GEOID);
 
 
 CREATE INDEX cbgs_geom_idx
