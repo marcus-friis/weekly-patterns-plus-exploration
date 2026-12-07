@@ -17,29 +17,6 @@ SEASONS: dict[str, set[int]] = {"Summer": {6, 7, 8}, "Winter": {1, 2, 12}}
 MODEL_COLS = ["ID_STORE", "DATE_RANGE_START", "TBIN", "CELL_ID"]
 
 
-def get_bins(exog: str) -> tuple[Sequence[float], list[str], str]:
-    """Return (interior breakpoints, labels, base bin) for the exogenous variable."""
-    if exog.endswith("ANOM"):
-        breaks = [-4, -2, -1, 1, 2, 4]
-        labels = ["<-4", "-4,-2", "-2,-1", "-1,1", "1,2", "2,4", "4+"]
-        base_bin = "-1,1"
-    else:
-        breaks = [0, 5, 10, 15, 20, 25, 30, 35]
-        labels = [
-            "<0",
-            "0-5",
-            "5-10",
-            "10-15",
-            "15-20",
-            "20-25",
-            "25-30",
-            "30-35",
-            "35+",
-        ]
-        base_bin = "15-20"
-    return breaks, labels, base_bin
-
-
 def fit_binned(df: pl.DataFrame, outcome: str, base_bin: str):
     return pf.feols(  # pyright: ignore[reportCallIssue]
         f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
@@ -78,7 +55,7 @@ def run_pois(
 
     for exog in exogs:
         # temperature bins (depend on exog only, so binned once per exog)
-        breaks, labels, base_bin = get_bins(exog)
+        breaks, labels, base_bin = data.transformations.get_bins(exog)
         binned = pois_weekly.with_columns(
             pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
         )
@@ -119,7 +96,7 @@ def run_cbgs(
 
     for exog in exogs:
         # temperature bins (depend on exog only, so binned once per exog)
-        breaks, labels, base_bin = get_bins(exog)
+        breaks, labels, base_bin = data.transformations.get_bins(exog)
         binned = cbgs_weekly.with_columns(
             pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
         )
@@ -168,41 +145,6 @@ def run_model(
     plt.close(fig)
 
 
-# def run_model(
-#     binned: pl.DataFrame,
-#     exog: str,
-#     outcome: str,
-#     labels: list[str],
-#     base_bin: str,
-#     model_path: Path,
-# ) -> None:
-#     # models: all rows + each season
-#     model_all = fit_binned(binned, outcome, base_bin)
-#     model_all.summary()
-#
-#     seasonal = {
-#         season: fit_binned(
-#             binned.filter(pl.col("DATE_RANGE_START").dt.month().is_in(months)),
-#             outcome,
-#             base_bin,
-#         )
-#         for season, months in SEASONS.items()
-#     }
-#
-#     # coefficient plot
-#     fig, ax = plt.subplots()
-#     offsets = {"Summer": -0.15, "Winter": 0.15}
-#     for season, model in seasonal.items():
-#         plotting.models.plot_model(
-#             model, labels, base_bin, ax, label=season, offset=offsets[season]
-#         )
-#     plotting.models.plot_model(model_all, labels, base_bin, ax, label="All", offset=0)
-#     ax.legend(frameon=False)
-#     ax.set_title(f"Fixed effect coef\n{outcome} ~ {exog} | POI + WEEK")
-#     fig.savefig(model_path / f"{exog}~{outcome}-model.png", bbox_inches="tight")
-#     plt.close(fig)
-
-
 if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
     figure_path.mkdir(parents=True, exist_ok=True)
@@ -218,44 +160,92 @@ if __name__ == "__main__":
         cbgs_weekly = data.cbgs.load_cbgs_weekly(con)
         cbg_seg_static = data.cbgs.load_static_cbg_segregation(con)
 
-    # Filters
-    def poi_filter(min_groups: int, min_visitors: int) -> tuple[pl.Expr, ...]:
-        return (
-            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE")
-            >= min_groups,
-            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= min_visitors,
+    pois_weekly = data.transformations.add_season(pois_weekly)
+    cbgs_weekly = data.transformations.add_season(cbgs_weekly)
+
+    outcome = "DISTANCE_FROM_CBGS"
+    exog = "AVG_TMAX_ANOM"
+
+    breaks, labels, base_bin = data.transformations.get_bins(exog)
+    pois_weekly = pois_weekly.with_columns(
+        pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
+    )
+    cbgs_weekly = cbgs_weekly.with_columns(
+        pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
+    )
+
+    figure_subgroup_filters: list[tuple[str, FilterType, float]] = [
+        ("Q1", pl.col("POI_INCOME_DECILE") == 1, -0.15),
+        ("Q10", pl.col("POI_INCOME_DECILE") == 10, 0.15),
+    ]
+
+    fig, ax = plt.subplots()
+
+    m = pf.feols(  # pyright: ignore[reportCallIssue]
+        f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
+        data=pois_weekly.select(
+            "TBIN", outcome, "ID_STORE", "DATE_RANGE_START", "CELL_ID"
         )
+        .drop_nulls()
+        .with_columns(pl.col(outcome).cast(pl.Float64)),
+        vcov={"CRV1": "ID_STORE + CELL_ID"},
+        lean=True,
+    )
+    plotting.models.plot_model(m, labels, base_bin, ax)
 
-    poi_filters: dict[str, FilterType] = {
-        "all": pl.lit(True),
-        # "groups5_visitors100": poi_filter(5, 100),
-        # "groups10_visitors200": poi_filter(10, 200),
-        # "groups20_visitors400": poi_filter(20, 400),
-        # "groups20_visitors1000": poi_filter(20, 1000),
-    }
-
-    cbg_filters: dict[str, FilterType] = {
-        "all": pl.lit(True),
-    }
-
-    for name, f in poi_filters.items():
-        run_pois(
-            pois_weekly=pois_weekly,
-            poi_seg_static=poi_seg_static,
-            f=f,
-            exogs=exogs,
-            outcomes=outcomes,
-            figure_path=figure_path,
-            filter_name=name,
+    for label, f, offset in figure_subgroup_filters:
+        g = pois_weekly.filter(f)
+        m = pf.feols(  # pyright: ignore[reportCallIssue]
+            f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
+            data=g.select("TBIN", outcome, "ID_STORE", "DATE_RANGE_START", "CELL_ID")
+            .drop_nulls()
+            .with_columns(pl.col(outcome).cast(pl.Float64)),
+            vcov={"CRV1": "ID_STORE + CELL_ID"},
+            lean=True,
         )
+        plotting.models.plot_model(m, labels, base_bin, ax, label=label, offset=offset)
 
-    for name, f in cbg_filters.items():
-        run_cbgs(
-            cbgs_weekly=cbgs_weekly,
-            cbg_seg_static=cbg_seg_static,
-            f=f,
-            exogs=exogs,
-            outcomes=outcomes,
-            figure_path=figure_path,
-            filter_name=name,
-        )
+    ax.legend(frameon=False)
+    plt.show()
+
+    # # Filters
+    # def poi_filter(min_groups: int, min_visitors: int) -> tuple[pl.Expr, ...]:
+    #     return (
+    #         pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE")
+    #         >= min_groups,
+    #         pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= min_visitors,
+    #     )
+    #
+    # poi_filters: dict[str, FilterType] = {
+    #     "all": pl.lit(True),
+    #     # "groups5_visitors100": poi_filter(5, 100),
+    #     # "groups10_visitors200": poi_filter(10, 200),
+    #     # "groups20_visitors400": poi_filter(20, 400),
+    #     # "groups20_visitors1000": poi_filter(20, 1000),
+    # }
+    #
+    # cbg_filters: dict[str, FilterType] = {
+    #     "all": pl.lit(True),
+    # }
+    #
+    # for name, f in poi_filters.items():
+    #     run_pois(
+    #         pois_weekly=pois_weekly,
+    #         poi_seg_static=poi_seg_static,
+    #         f=f,
+    #         exogs=exogs,
+    #         outcomes=outcomes,
+    #         figure_path=figure_path,
+    #         filter_name=name,
+    #     )
+    #
+    # for name, f in cbg_filters.items():
+    #     run_cbgs(
+    #         cbgs_weekly=cbgs_weekly,
+    #         cbg_seg_static=cbg_seg_static,
+    #         f=f,
+    #         exogs=exogs,
+    #         outcomes=outcomes,
+    #         figure_path=figure_path,
+    #         filter_name=name,
+    #     )
