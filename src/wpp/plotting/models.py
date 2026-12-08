@@ -9,7 +9,8 @@ def plot_model(
     m, labels: list[str], base_bin: str, ax: Axes, label=None, offset=0.0
 ) -> Axes:
     t = m.tidy()
-    t.index = t.index.str.extract(r"\[T\.(.+)\]", expand=False)
+    t.index = t.index.str.extract(r"^TBIN::(.+)$", expand=False)
+    t = t[t.index.notna()]  # drop anything that isn't a TBIN coefficient
     t.loc[base_bin] = 0  # reference bin
     t = t.reindex(labels)  # correct order, gaps if bin is empty
 
