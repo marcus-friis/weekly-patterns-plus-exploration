@@ -94,6 +94,7 @@ def plot_time_series(
     if title:
         fig.suptitle(title)
     sns.despine(fig)
+    fig.autofmt_xdate(rotation=45)
     return fig
 
 
