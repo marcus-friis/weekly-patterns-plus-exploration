@@ -10,12 +10,13 @@ Specifically, we use data from
 
 - Weekly Patterns Plus by Advan Research
 - [Data from United States Census Bureau](https://www2.census.gov/)
-  - [Tiger/Line Shapefiles](https://www2.census.gov/geo/tiger/TIGER2025/) - Both *BG* and *CBSA*
+  - [Tiger/Line Shapefiles](https://www2.census.gov/geo/tiger/TIGER2025/) - Both *CBG* and *CBSA*
+  - [CBG population estimates](https://data.census.gov/table/ACSDT5Y2024.B01003) - Table B01003
+  - [5-year ACS median household income estimates](https://app.deweydata.io/data/u-s-census-bureau/acs-5-year-median-household-income-block-group) by United States Census Bureau (from Dewey)
   - [Core based statistical areas (CBSAs), metropolitan divisions, and combined statistical areas (CSAs)](https://www.census.gov/geographies/reference-files/time-series/demo/metro-micro/delineation-files.html)
   - [Metropolitan population estimates](https://www2.census.gov/programs-surveys/popest/datasets/2020-2025/metro/totals/)
   - [NAICS codes](https://www.census.gov/naics/?48967)
 - [US State abbreviations and Fips codes](https://www.bls.gov/respondents/mwr/electronic-data-interchange/appendix-d-usps-state-abbreviations-and-fips-codes.htm) by U.S. Bureau of Labor Statistics
-- 5-year ACS median household income estimates by United States Census Bureau (from Dewey)
 - [PRISM Time Series Data](https://prism.oregonstate.edu/data/) for daily heat by the PRISM Group
 
 These sources are transformed into a structure with data about states, census block groups, POIs, and POI visits.
