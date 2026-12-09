@@ -1,3 +1,3 @@
-from . import cbgs, od, pois, raw, transformations
+from . import cbgs, od, pois, prism, raw, transformations
 
-__all__ = ["cbgs", "od", "pois", "raw", "transformations"]
+__all__ = ["cbgs", "od", "pois", "prism", "raw", "transformations"]
