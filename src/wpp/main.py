@@ -17,17 +17,6 @@ SEASONS: dict[str, set[int]] = {"Summer": {6, 7, 8}, "Winter": {1, 2, 12}}
 MODEL_COLS = ["ID_STORE", "DATE_RANGE_START", "TBIN", "CELL_ID"]
 
 
-def fit_binned(df: pl.DataFrame, outcome: str, base_bin: str):
-    return pf.feols(  # pyright: ignore[reportCallIssue]
-        f"{outcome} ~ C(TBIN, contr.treatment(base='{base_bin}')) | ID_STORE + DATE_RANGE_START",
-        data=df.select(*MODEL_COLS, outcome)
-        .drop_nulls()
-        .with_columns(pl.col(outcome).cast(pl.Float64)),
-        vcov={"CRV1": "ID_STORE + CELL_ID"},
-        lean=True,
-    )
-
-
 def run_pois(
     pois_weekly: pl.DataFrame,
     poi_seg_static: pl.DataFrame,
@@ -63,10 +52,6 @@ def run_pois(
         fig = plotting.models.plot_tbin_distribution(binned, labels, SEASONS)
         fig.savefig(out / f"tbin-distribution-{exog}.png", bbox_inches="tight")
         plt.close(fig)
-
-        for outcome in outcomes:
-            print(f"[{filter_name}] {exog} -> {outcome}")
-            run_model(binned, exog, outcome, labels, base_bin, out / "models")
 
 
 def run_cbgs(
@@ -105,52 +90,14 @@ def run_cbgs(
         fig.savefig(out / f"tbin-distribution-{exog}.png", bbox_inches="tight")
         plt.close(fig)
 
-        for outcome in outcomes:
-            print(f"[{filter_name}] {exog} -> {outcome}")
-            run_model(binned, exog, outcome, labels, base_bin, out / "models")
-
-
-def run_model(
-    binned: pl.DataFrame,
-    exog: str,
-    outcome: str,
-    labels: list[str],
-    base_bin: str,
-    model_path: Path,
-) -> None:
-    # models: all rows + each season
-    model_all = fit_binned(binned, outcome, base_bin)
-    model_all.summary()
-
-    income_groups = {
-        ig: fit_binned(
-            binned.filter(pl.col("POI_INCOME_QUARTILE") == ig),
-            outcome,
-            base_bin,
-        )
-        for ig in [1, 4]
-    }
-
-    # coefficient plot
-    fig, ax = plt.subplots()
-    offsets = {1: -0.15, 4: 0.15}
-    for ig, model in income_groups.items():
-        plotting.models.plot_model(
-            model, labels, base_bin, ax, label=f"Q{ig}", offset=offsets[ig]
-        )
-    plotting.models.plot_model(model_all, labels, base_bin, ax, label="All", offset=0)
-    ax.legend(frameon=False)
-    ax.set_title(f"Fixed effect coef\n{outcome} ~ {exog} | POI + WEEK")
-    fig.savefig(model_path / f"{exog}~{outcome}-model.png", bbox_inches="tight")
-    plt.close(fig)
-
 
 if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
     figure_path.mkdir(parents=True, exist_ok=True)
 
     exogs = ["AVG_TMAX_ANOM", "AVG_TMAX", "AVG_TMEAN_ANOM", "AVG_TMEAN"]
-    outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION"]
+    poi_outcomes = ["DISTANCE_FROM_CBGS", "SEGREGATION"]
+    cbg_outcomes = ["DISTANCE_FROM_CBG", "SEGREGATION"]
 
     # Load data
     with db.get_con() as con:
@@ -179,9 +126,13 @@ if __name__ == "__main__":
         # "groups20_visitors1000": poi_filter(20, 1000),
     }
 
-    subgroup_filters: list[tuple[str, FilterType, float]] = [
+    poi_subgroup_filters: list[tuple[str, FilterType, float]] = [
         ("Q1", pl.col("POI_INCOME_DECILE") == 1, -0.15),
         ("Q10", pl.col("POI_INCOME_DECILE") == 10, 0.15),
+    ]
+    cbg_subgroup_filters: list[tuple[str, FilterType, float]] = [
+        ("Q1", pl.col("INCOME_DECILE") == 1, -0.15),
+        ("Q10", pl.col("INCOME_DECILE") == 10, 0.15),
     ]
 
     subfigure_filters: list[tuple[str, FilterType]] = [
@@ -200,24 +151,25 @@ if __name__ == "__main__":
     ]
 
     # model
+    n_axes = len(subfigure_filters)
     for exog in exogs:
-        for outcome in outcomes:
-            breaks, labels, base_bin = data.transformations.get_bins(exog)
-            pois_weekly = pois_weekly.with_columns(
-                pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
-            )
-            cbgs_weekly = cbgs_weekly.with_columns(
-                pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
-            )
+        breaks, labels, base_bin = data.transformations.get_bins(exog)
+        pois_weekly = pois_weekly.with_columns(
+            pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
+        )
+        cbgs_weekly = cbgs_weekly.with_columns(
+            pl.col(exog).bin_intervals(breaks, labels=labels).alias("TBIN")
+        )
 
-            n_axes = len(subfigure_filters)
+        # POI
+        for outcome in poi_outcomes:
             fig, axes = plt.subplots(
                 1, n_axes, sharex=True, sharey=True, figsize=(5 * n_axes, 5)
             )
-
             model_spec = (
                 f"{outcome} ~ i(TBIN, ref='{base_bin}') | ID_STORE + DATE_RANGE_START"
             )
+            vcov = {"CRV1": "ID_STORE + CELL_ID"}
             fig.suptitle(f"\n{model_spec}")
             for i, ax in enumerate(axes):
                 subfigure_label, subfigure_filter = subfigure_filters[i]
@@ -229,14 +181,14 @@ if __name__ == "__main__":
                     data=subfigure_df.select(
                         "TBIN", outcome, "ID_STORE", "DATE_RANGE_START", "CELL_ID"
                     ).drop_nulls(),
-                    vcov={"CRV1": "ID_STORE + CELL_ID"},
+                    vcov=vcov,
                     lean=True,
                 )
                 plotting.models.plot_model(
                     m, labels, base_bin, ax, f"All, $n={m._N:,}$", 0
                 )
 
-                for group_label, group_filter, offset in subgroup_filters:
+                for group_label, group_filter, offset in poi_subgroup_filters:
                     group_df = subfigure_df.filter(group_filter)
 
                     m = pf.feols(  # pyright: ignore[reportCallIssue]
@@ -244,7 +196,7 @@ if __name__ == "__main__":
                         data=group_df.select(
                             "TBIN", outcome, "ID_STORE", "DATE_RANGE_START", "CELL_ID"
                         ).drop_nulls(),
-                        vcov={"CRV1": "ID_STORE + CELL_ID"},
+                        vcov=vcov,
                         lean=True,
                     )
                     plotting.models.plot_model(
@@ -254,3 +206,51 @@ if __name__ == "__main__":
                 ax.legend(frameon=False)
 
             fig.savefig(figure_path / f"{exog}-{outcome}-poi.png")
+            plt.close(fig)
+
+        # CBG
+        for outcome in cbg_outcomes:
+            fig, axes = plt.subplots(
+                1, n_axes, sharex=True, sharey=True, figsize=(5 * n_axes, 5)
+            )
+            model_spec = (
+                f"{outcome} ~ i(TBIN, ref='{base_bin}') | GEOID + DATE_RANGE_START"
+            )
+            vcov = {"CRV1": "GEOID"}
+            fig.suptitle(f"\n{model_spec}")
+            for i, ax in enumerate(axes):
+                subfigure_label, subfigure_filter = subfigure_filters[i]
+                subfigure_df = cbgs_weekly.filter(subfigure_filter)
+                ax.set_title(subfigure_label)
+
+                m = pf.feols(  # pyright: ignore[reportCallIssue]
+                    model_spec,
+                    data=subfigure_df.select(
+                        "TBIN", outcome, "GEOID", "DATE_RANGE_START"
+                    ).drop_nulls(),
+                    vcov=vcov,
+                    lean=True,
+                )
+                plotting.models.plot_model(
+                    m, labels, base_bin, ax, f"All, $n={m._N:,}$", 0
+                )
+
+                for group_label, group_filter, offset in cbg_subgroup_filters:
+                    group_df = subfigure_df.filter(group_filter)
+
+                    m = pf.feols(  # pyright: ignore[reportCallIssue]
+                        model_spec,
+                        data=group_df.select(
+                            "TBIN", outcome, "GEOID", "DATE_RANGE_START"
+                        ).drop_nulls(),
+                        vcov=vcov,
+                        lean=True,
+                    )
+                    plotting.models.plot_model(
+                        m, labels, base_bin, ax, f"{group_label}, $n={m._N:,}$", offset
+                    )
+
+                ax.legend(frameon=False)
+
+            fig.savefig(figure_path / f"{exog}-{outcome}-cbg.png")
+            plt.close(fig)
