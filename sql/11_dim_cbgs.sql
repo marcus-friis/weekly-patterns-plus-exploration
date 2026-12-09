@@ -112,6 +112,22 @@ CREATE OR REPLACE TABLE cbgs_geo AS
     SELECT * FROM ST_Read('data/tiger2025_bg/tl_2025_78_bg/tl_2025_78_bg.shp');
 
 
+CREATE OR REPLACE TABLE cbg_population_estimates AS
+SELECT
+    split_part(GEO_ID, 'US', 2) AS GEOID,
+    NAME,
+    TRY_CAST(B01003_001E AS INTEGER) AS POPULATION,
+    TRY_CAST(B01003_001M AS INTEGER) AS POPULATION_MOE
+FROM read_csv(
+    'data/acs-population/*Data.csv',
+    header = true,
+    quote = '"',
+    all_varchar = true,
+    ignore_errors = true
+)
+WHERE GEO_ID <> 'Geography';   -- drops the description row
+
+
 CREATE OR REPLACE TABLE median_household_income AS
     SELECT *
     FROM 'data/acs-5-year-median-household-income/*.parquet';
@@ -135,12 +151,15 @@ base AS (
         bg.ALAND,
         cc.CBSAFP,
         cc.CSAFP,
+        pop.POPULATION,
+        pop.POPULATION_MOE,
         mhi.MEDIAN_HH_INCOME,
         mhi.MEDIAN_HH_INCOME_MOE,
         bg.GEOM,
         ST_Centroid(bg.GEOM) AS CENTROID
     FROM cbgs_geo bg
     LEFT JOIN cbsa_counties cc USING (STATEFP, COUNTYFP)
+    LEFT JOIN cbg_population_estimates pop USING (GEOID)
     LEFT JOIN mhi USING (GEOID)
 ),
 income_groups AS (
