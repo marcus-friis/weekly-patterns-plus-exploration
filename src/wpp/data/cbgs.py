@@ -39,6 +39,8 @@ def load_cbgs(
         CBSA_NAME,
         CBSA_NAME_FULL,
         CBSA_TYPE,
+        POPULATION,
+        POPULATION_MOE,
         MEDIAN_HH_INCOME,
         MEDIAN_HH_INCOME_MOE,
         INCOME_QUARTILE,
