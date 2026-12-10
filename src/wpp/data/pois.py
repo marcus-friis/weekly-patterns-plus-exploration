@@ -76,7 +76,7 @@ def load_weekly_poi_visits(
         v.MEDIAN_DWELL,
         v.DISTANCE_FROM_HOME,
         d.DISTANCE_FROM_CBGS,
-        d.NUM_HOME_GROUPS,
+        coalesce(d.NUM_HOME_GROUPS, 0) AS NUM_HOME_GROUPS,
         t.AVG_TMEAN,
         t.AVG_TMIN,
         t.AVG_TMAX,
@@ -93,7 +93,6 @@ def load_weekly_poi_visits(
         ON p.CELL_ID = t.CELL_ID
         AND v.DATE_RANGE_START = t.DATE_RANGE_START
     """
-
     return con.sql(query).pl()
 
 
