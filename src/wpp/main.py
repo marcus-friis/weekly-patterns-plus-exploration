@@ -6,6 +6,7 @@ import pyfixest as pf
 import seaborn as sns
 
 from wpp import config, data, db
+from wpp.plotting.common import make_grid
 
 sns.set_theme(style="ticks")
 
@@ -33,18 +34,21 @@ def plot_model(
         df["category"] = df["term"].str[len(prefix) :].str.split(":").str[0]
 
         if group is not None:
-            df["group"] = df["term"].str.extract(rf":{group}::(.+)$", expand=False)
+            df["group"] = df["term"].str.extract(
+                rf":(?:C\()?{group}(?:\))?::(.+)$", expand=False
+            )
         else:
             df["group"] = "All"
 
         sample = fit.model.sample_split
         df["split"] = str(sample.value) if sample is not None else "All"
-
         frames.append(df)
 
     df = pd.concat(frames, ignore_index=True)
 
-    # Add reference category for each group and split
+    if group is not None and df["group"].notna().sum() == 0:  # pyright: ignore[reportGeneralTypeIssues]
+        raise ValueError(f"No coefficients found for group '{group}'")
+
     references = df[["split", "group"]].drop_duplicates()
     references = references.assign(
         category=x_ref,
@@ -56,14 +60,13 @@ def plot_model(
     splits = df["split"].unique()
     groups = df["group"].dropna().unique()
 
-    fig, axes = plt.subplots(
-        1,
+    fig, axes = make_grid(
         len(splits),
-        figsize=(5 * len(splits), 4),
+        ncols=3,
+        size=(5, 4),
+        sharex=True,
         sharey=True,
-        squeeze=False,
     )
-    axes = axes.ravel()
 
     colors = sns.color_palette(n_colors=len(groups))
 
@@ -92,8 +95,7 @@ def plot_model(
         ax.set_title(f"{split}: {split_value}" if split else "")
         ax.set_xticks(range(len(x_order)), x_order, rotation=45)
         ax.set_xlabel(x)
-
-    axes[0].set_ylabel("Coefficient (95% CI)")
+        ax.set_ylabel("Coefficient (95% CI)")
 
     if group is not None:
         fig.legend(
@@ -103,7 +105,6 @@ def plot_model(
             ncol=len(groups),
         )
 
-    fig.tight_layout()
     return fig, axes
 
 
@@ -139,8 +140,36 @@ def load_poi_df(filter: FilterType | None = None) -> pl.DataFrame:
     return df
 
 
-def load_cbg_df() -> pl.DataFrame:
-    return pl.DataFrame()
+def load_cbg_df(filter: FilterType | None = None) -> pl.DataFrame:
+    with db.get_con() as con:
+        cbgs = data.cbgs.load_cbgs(con)
+        cbg_visits = data.cbgs.load_weekly_cbg_visits(con)
+        cbg_seg = data.cbgs.load_weekly_cbg_segregation(con)
+        print(cbg_visits)
+
+    if filter is None:
+        filter = pl.lit(True)
+
+    df = (
+        cbg_visits.filter(filter)
+        .join(cbgs.select("GEOID", "INCOME_QUARTILE"), on="GEOID")
+        .with_columns(
+            pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
+            pl.col("DATE_RANGE_START").dt.week().alias("WEEK_OF_YEAR"),
+        )
+        .with_columns(
+            (pl.col("YEAR") * 100 + pl.col("WEEK_OF_YEAR")).alias("YEAR_WEEK"),
+            pl.col("AVG_TMAX")
+            .bin_intervals(breaks, labels=labels)
+            .alias("AVG_TMAX_BIN"),
+            pl.col("AVG_TMAX_ANOM")
+            .bin_intervals(breaks_anom, labels=labels_anom)
+            .alias("AVG_TMAX_ANOM_BIN"),
+        )
+        .join(cbg_seg, on=["GEOID", "DATE_RANGE_START"])
+    )
+    df = data.transformations.add_season(df)
+    return df
 
 
 if __name__ == "__main__":
@@ -165,33 +194,40 @@ if __name__ == "__main__":
     labels_anom = ["<-4", "-4,-2", "-2,-1", "-1,1", "1,2", "2,4", "4+"]
     base_bin_anom = "-1,1"
 
-    poi_filter = (
-        pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
-        pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
-    )
-    df = load_poi_df(poi_filter)
+    # poi_filter = (
+    #     pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
+    #     pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
+    # )
+    # df = load_poi_df(poi_filter)
+
+    cbg_filter = pl.lit(True)
+    df = load_cbg_df(cbg_filter)
     print("Data loaded!")
 
-    Y = "log(DISTANCE_FROM_CBGS)"
-    X = "AVG_TMAX_BIN"
-    X_REF = base_bin
-    GROUP: str | None = None
-    SPLIT: str | None = "CATEGORY"
+    Y = "log(DISTANCE_FROM_CBG)"
+    X = "AVG_TMAX_ANOM_BIN"
+    X_REF = base_bin_anom
+    FE_UNIT = "GEOID"
+    GROUP: str | None = "INCOME_QUARTILE"
+    SPLIT: str | None = "SEASON"
+    WEIGHTS: str = "VISITOR_COUNTS"
     kw = {
         "data": df,
-        "weights": "VISITORS_FROM_CBGS",
-        "vcov": {"CRV1": "YEAR_WEEK"},
+        "weights": WEIGHTS,
         "fsplit": SPLIT,  # split or fsplit
+        "vcov": {"CRV1": "YEAR_WEEK"},
     }
 
     if GROUP is None:
         m = pf.feols(  # pyright: ignore[reportCallIssue]
-            f"{Y} ~ i({X}, ref='{X_REF}') | ID_STORE + WEEK_OF_YEAR + YEAR",
+            # f"{Y} ~ i({X}, ref='{X_REF}') | {FE_UNIT} + WEEK_OF_YEAR + YEAR",
+            f"{Y} ~ i({X}, ref='{X_REF}') | {FE_UNIT} + DATE_RANGE_START",
             **kw,
         )
     else:
         m = pf.feols(  # pyright: ignore[reportCallIssue]
-            f"{Y} ~ i({X}, C({GROUP}), ref='{X_REF}') | ID_STORE + {GROUP}:WEEK_OF_YEAR + {GROUP}:YEAR",
+            # f"{Y} ~ i({X}, C({GROUP}), ref='{X_REF}') | {FE_UNIT} + {GROUP}:WEEK_OF_YEAR + {GROUP}:YEAR",
+            f"{Y} ~ i({X}, C({GROUP}), ref='{X_REF}') | {FE_UNIT} + {GROUP}:DATE_RANGE_START",
             **kw,
         )
 
@@ -201,7 +237,7 @@ if __name__ == "__main__":
         m,
         x=X,
         x_ref=X_REF,
-        x_order=labels,
+        x_order=labels_anom,
         group=GROUP,
         split=SPLIT,
     )
