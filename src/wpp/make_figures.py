@@ -4,7 +4,7 @@ import matplotlib.pyplot as plt
 import polars as pl
 import seaborn as sns
 
-from wpp import data, plotting
+from wpp import config, data, db, plotting
 
 sns.set_theme(style="ticks")
 
@@ -265,3 +265,27 @@ def make_cbg_figures(
     )
     fig.savefig(figure_path / "cbgs-aggregated.png", bbox_inches="tight")
     plt.close(fig)
+
+
+if __name__ == "__main__":
+    figure_path = config.FIGURE_PATH
+    figure_path.mkdir(parents=True, exist_ok=True)
+
+    # Load data
+    with db.get_con() as con:
+        pois_weekly = data.pois.load_pois_weekly(con)
+        poi_seg_static = data.pois.load_static_poi_segregation(con)
+
+        cbgs_weekly = data.cbgs.load_cbgs_weekly(con)
+        cbg_seg_static = data.cbgs.load_static_cbg_segregation(con)
+
+    pois_weekly = data.transformations.add_season(pois_weekly)
+    cbgs_weekly = data.transformations.add_season(cbgs_weekly)
+
+    make_poi_figures(
+        pois_weekly=pois_weekly, poi_seg_static=poi_seg_static, figure_path=figure_path
+    )
+
+    make_cbg_figures(
+        cbgs_weekly=cbgs_weekly, cbg_seg_static=cbg_seg_static, figure_path=figure_path
+    )
