@@ -9,7 +9,7 @@ from matplotlib.figure import Figure
 
 from wpp.config import PALETTE
 
-from ._common import make_grid
+from .common import make_grid
 
 
 def _require_columns(df: pl.DataFrame, columns: list[str]) -> None:

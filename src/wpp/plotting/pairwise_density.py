@@ -8,7 +8,7 @@ from matplotlib.colors import LogNorm, Normalize
 from matplotlib.figure import Figure
 from scipy.stats import spearmanr
 
-from ._common import make_grid
+from .common import make_grid
 
 
 def plot_pairwise_density(
