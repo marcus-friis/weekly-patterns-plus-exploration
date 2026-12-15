@@ -1,8 +1,10 @@
+import polars as pl
+
 from wpp.utils import project_root
 
 ROOT = project_root()
 DB_PATH = ROOT / "wpp.duckdb"
-FIGURE_PATH = ROOT / "actualfigures"
+FIGURE_PATH = ROOT / "2026-12-15-figures"
 
 LABEL_CATEGORIES = {
     "Restaurants",
@@ -24,4 +26,25 @@ PALETTE = {
     "Schools": "#AA4499",
     "Public_Transportation": "#C99400",
     "Retail": "#5F5F5F",
+}
+
+
+type FilterType = pl.Expr | tuple[pl.Expr, ...]
+
+POI_FILTERS: dict[str, FilterType] = {
+    "all": pl.lit(True),
+    "moderate": (
+        pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 10,
+        pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 200,
+    ),
+    "strict": (
+        pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
+        pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
+    ),
+}
+
+CBG_FILTERS: dict[str, FilterType] = {
+    "all": pl.lit(True),
+    "moderate": pl.col("VISITOR_COUNTS").mean().over("GEOID") >= 1000,
+    "strict": pl.col("VISITOR_COUNTS").mean().over("GEOID") >= 10000,
 }

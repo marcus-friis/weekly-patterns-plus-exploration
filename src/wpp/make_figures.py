@@ -271,26 +271,6 @@ if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
     figure_path.mkdir(parents=True, exist_ok=True)
 
-    type FilterType = pl.Expr | tuple[pl.Expr, ...]
-
-    poi_filters: dict[str, FilterType] = {
-        "all": pl.lit(True),
-        "moderate": (
-            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 10,
-            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 200,
-        ),
-        "strict": (
-            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
-            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
-        ),
-    }
-
-    cbg_filters: dict[str, FilterType] = {
-        "all": pl.lit(True),
-        "moderate": pl.col("VISITOR_COUNTS").mean().over("GEOID") >= 1000,
-        "strict": pl.col("VISITOR_COUNTS").mean().over("GEOID") >= 10000,
-    }
-
     # Load data
     with db.get_con() as con:
         pois_weekly = data.pois.load_pois_weekly(con)
@@ -302,7 +282,7 @@ if __name__ == "__main__":
     pois_weekly = data.transformations.add_season(pois_weekly)
     cbgs_weekly = data.transformations.add_season(cbgs_weekly)
 
-    for name, poi_filter in poi_filters.items():
+    for name, poi_filter in config.POI_FILTERS.items():
         subfigure_path = figure_path / name
         subfigure_path.mkdir(parents=True, exist_ok=True)
         make_poi_figures(
@@ -311,7 +291,7 @@ if __name__ == "__main__":
             figure_path=subfigure_path,
         )
 
-    for name, cbg_filter in cbg_filters.items():
+    for name, cbg_filter in config.CBG_FILTERS.items():
         subfigure_path = figure_path / name
         subfigure_path.mkdir(parents=True, exist_ok=True)
         make_cbg_figures(
