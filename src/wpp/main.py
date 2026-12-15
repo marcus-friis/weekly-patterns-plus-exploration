@@ -124,6 +124,10 @@ def load_poi_df(filter: FilterType | None = None) -> pl.DataFrame:
         .with_columns(
             pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
             pl.col("DATE_RANGE_START").dt.week().alias("WEEK_OF_YEAR"),
+            pl.col("DISTANCE_FROM_CBGS").alias("DISTANCE"),
+            pl.col("ID_STORE").alias("UNIT_ID"),
+            pl.col("VISITORS_FROM_CBGS").alias("WEIGHT"),
+            pl.col("POI_INCOME_QUARTILE").alias("INCOME_QUARTILE"),
         )
         .with_columns(
             (pl.col("YEAR") * 100 + pl.col("WEEK_OF_YEAR")).alias("YEAR_WEEK"),
@@ -156,6 +160,9 @@ def load_cbg_df(filter: FilterType | None = None) -> pl.DataFrame:
         .with_columns(
             pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
             pl.col("DATE_RANGE_START").dt.week().alias("WEEK_OF_YEAR"),
+            pl.col("DISTANCE_FROM_CBG").alias("DISTANCE"),
+            pl.col("GEOID").alias("UNIT_ID"),
+            pl.col("VISITOR_COUNTS").alias("WEIGHT"),
         )
         .with_columns(
             (pl.col("YEAR") * 100 + pl.col("WEEK_OF_YEAR")).alias("YEAR_WEEK"),
@@ -194,53 +201,207 @@ if __name__ == "__main__":
     labels_anom = ["<-4", "-4,-2", "-2,-1", "-1,1", "1,2", "2,4", "4+"]
     base_bin_anom = "-1,1"
 
-    # poi_filter = (
-    #     pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
-    #     pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
-    # )
-    # df = load_poi_df(poi_filter)
+    poi_filter = (
+        pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
+        pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
+    )
+    poi_df = load_poi_df(poi_filter)
 
-    cbg_filter = pl.lit(True)
-    df = load_cbg_df(cbg_filter)
+    cbg_df = load_cbg_df()
     print("Data loaded!")
 
-    Y = "log(DISTANCE_FROM_CBG)"
-    X = "AVG_TMAX_ANOM_BIN"
-    X_REF = base_bin_anom
-    FE_UNIT = "GEOID"
-    GROUP: str | None = "INCOME_QUARTILE"
-    SPLIT: str | None = "SEASON"
-    WEIGHTS: str = "VISITOR_COUNTS"
-    kw = {
-        "data": df,
-        "weights": WEIGHTS,
-        "fsplit": SPLIT,  # split or fsplit
-        "vcov": {"CRV1": "YEAR_WEEK"},
-    }
+    runs = [
+        {
+            "name": "poi-baseline-segregation",
+            "data": poi_df,
+            "x": "AVG_TMAX_BIN",
+            "y": "SEGREGATION",
+            "x_ref": base_bin,
+            "x_order": labels,
+            "fe_unit": "ID_STORE",
+            "group": None,
+            "split": None,
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "poi-baseline-log-distance",
+            "data": poi_df,
+            "x": "AVG_TMAX_BIN",
+            "y": "log(DISTANCE_FROM_CBGS)",
+            "x_ref": base_bin,
+            "x_order": labels,
+            "fe_unit": "ID_STORE",
+            "group": None,
+            "split": None,
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "poi-baseline-log-distance-from-home",
+            "data": poi_df,
+            "x": "AVG_TMAX_BIN",
+            "y": "log(DISTANCE_FROM_HOME)",
+            "x_ref": base_bin,
+            "x_order": labels,
+            "fe_unit": "ID_STORE",
+            "group": None,
+            "split": None,
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "poi-anom-segregation",
+            "data": poi_df,
+            "x": "AVG_TMAX_ANOM_BIN",
+            "y": "SEGREGATION",
+            "x_ref": base_bin_anom,
+            "x_order": labels_anom,
+            "fe_unit": "ID_STORE",
+            "group": None,
+            "split": "SEASON",
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "poi-anom-log-distance",
+            "data": poi_df,
+            "x": "AVG_TMAX_ANOM_BIN",
+            "y": "log(DISTANCE_FROM_CBGS)",
+            "x_ref": base_bin_anom,
+            "x_order": labels_anom,
+            "fe_unit": "ID_STORE",
+            "group": None,
+            "split": "SEASON",
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "poi-anom-log-distance-from-home",
+            "data": poi_df,
+            "x": "AVG_TMAX_ANOM_BIN",
+            "y": "log(DISTANCE_FROM_HOME)",
+            "x_ref": base_bin_anom,
+            "x_order": labels_anom,
+            "fe_unit": "ID_STORE",
+            "group": None,
+            "split": "SEASON",
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "cbg-baseline-segregation",
+            "data": cbg_df,
+            "x": "AVG_TMAX_BIN",
+            "y": "SEGREGATION",
+            "x_ref": base_bin,
+            "x_order": labels,
+            "fe_unit": "GEOID",
+            "group": None,
+            "split": None,
+            "weights": "VISITOR_COUNTS",
+        },
+        {
+            "name": "cbg-baseline-log-distance",
+            "data": cbg_df,
+            "x": "AVG_TMAX_BIN",
+            "y": "log(DISTANCE_FROM_CBG)",
+            "x_ref": base_bin,
+            "x_order": labels,
+            "fe_unit": "GEOID",
+            "group": None,
+            "split": None,
+            "weights": "VISITOR_COUNTS",
+        },
+        {
+            "name": "cbg-anom-segregation",
+            "data": cbg_df,
+            "x": "AVG_TMAX_ANOM_BIN",
+            "y": "SEGREGATION",
+            "x_ref": base_bin_anom,
+            "x_order": labels_anom,
+            "fe_unit": "GEOID",
+            "group": None,
+            "split": "SEASON",
+            "weights": "VISITOR_COUNTS",
+        },
+        {
+            "name": "cbg-anom-log-distance",
+            "data": cbg_df,
+            "x": "AVG_TMAX_ANOM_BIN",
+            "y": "log(DISTANCE_FROM_CBG)",
+            "x_ref": base_bin_anom,
+            "x_order": labels_anom,
+            "fe_unit": "GEOID",
+            "group": None,
+            "split": "SEASON",
+            "weights": "VISITOR_COUNTS",
+        },
+    ]
+    for r in runs:
+        if r.get("group") is None:
+            eq = f"{r['y']} ~ i({r['x']}, ref='{r['x_ref']}') | {r['fe_unit']} + DATE_RANGE_START"
+        else:
+            eq = f"{r['y']} ~ i({r['x']}, C({r['group']}), ref='{r['x_ref']}') | {r['fe_unit']} + {r['group']}:DATE_RANGE_START"
+        kw = {
+            "data": r["data"],
+            "weights": r.get("weights"),
+            "fsplit": r.get("split"),  # split or fsplit
+            "vcov": {"CRV1": "YEAR_WEEK"},
+        }
 
-    if GROUP is None:
         m = pf.feols(  # pyright: ignore[reportCallIssue]
-            # f"{Y} ~ i({X}, ref='{X_REF}') | {FE_UNIT} + WEEK_OF_YEAR + YEAR",
-            f"{Y} ~ i({X}, ref='{X_REF}') | {FE_UNIT} + DATE_RANGE_START",
+            eq,
             **kw,
         )
-    else:
-        m = pf.feols(  # pyright: ignore[reportCallIssue]
-            # f"{Y} ~ i({X}, C({GROUP}), ref='{X_REF}') | {FE_UNIT} + {GROUP}:WEEK_OF_YEAR + {GROUP}:YEAR",
-            f"{Y} ~ i({X}, C({GROUP}), ref='{X_REF}') | {FE_UNIT} + {GROUP}:DATE_RANGE_START",
-            **kw,
+
+        fig, axes = plot_model(
+            m,
+            x=r["x"],
+            x_ref=r["x_ref"],
+            x_order=r["x_order"],
+            group=r["group"],
+            split=r["split"],
         )
 
-    m.summary()
+        fig.suptitle(r["name"])
 
-    fig, axes = plot_model(
-        m,
-        x=X,
-        x_ref=X_REF,
-        x_order=labels_anom,
-        group=GROUP,
-        split=SPLIT,
-    )
+        fig.savefig(
+            figure_path / f"{r.get('name', 'unnamed')}.png",
+            dpi=300,
+            bbox_inches="tight",
+        )
 
-    fig.savefig(figure_path / "model.png", dpi=300, bbox_inches="tight")
-    plt.show()
+    # Y = "log(DISTANCE)"
+    # X = "AVG_TMAX_ANOM_BIN"
+    # X_REF = base_bin_anom
+    # FE_UNIT = "UNIT_ID"
+    # GROUP: str | None = "INCOME_QUARTILE"
+    # SPLIT: str | None = "SEASON"
+    # WEIGHTS: str = "WEIGHT"
+    # kw = {
+    #     "data": df,
+    #     "weights": WEIGHTS,
+    #     "fsplit": SPLIT,  # split or fsplit
+    #     "vcov": {"CRV1": "YEAR_WEEK"},
+    # }
+    #
+    # if GROUP is None:
+    #     m = pf.feols(  # pyright: ignore[reportCallIssue]
+    #         # f"{Y} ~ i({X}, ref='{X_REF}') | {FE_UNIT} + WEEK_OF_YEAR + YEAR",
+    #         f"{Y} ~ i({X}, ref='{X_REF}') | {FE_UNIT} + DATE_RANGE_START",
+    #         **kw,
+    #     )
+    # else:
+    #     m = pf.feols(  # pyright: ignore[reportCallIssue]
+    #         # f"{Y} ~ i({X}, C({GROUP}), ref='{X_REF}') | {FE_UNIT} + {GROUP}:WEEK_OF_YEAR + {GROUP}:YEAR",
+    #         f"{Y} ~ i({X}, C({GROUP}), ref='{X_REF}') | {FE_UNIT} + {GROUP}:DATE_RANGE_START",
+    #         **kw,
+    #     )
+    #
+    # m.summary()
+    #
+    # fig, axes = plot_model(
+    #     m,
+    #     x=X,
+    #     x_ref=X_REF,
+    #     x_order=labels_anom,
+    #     group=GROUP,
+    #     split=SPLIT,
+    # )
+    #
+    # fig.savefig(figure_path / "model.png", dpi=300, bbox_inches="tight")
