@@ -271,6 +271,26 @@ if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
     figure_path.mkdir(parents=True, exist_ok=True)
 
+    type FilterType = pl.Expr | tuple[pl.Expr, ...]
+
+    poi_filters: dict[str, FilterType] = {
+        "all": pl.lit(True),
+        "moderate": (
+            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 10,
+            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 200,
+        ),
+        "strict": (
+            pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
+            pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
+        ),
+    }
+
+    cbg_filters: dict[str, FilterType] = {
+        "all": pl.lit(True),
+        "moderate": pl.col("VISITOR_COUNTS").mean().over("GEOID") >= 1000,
+        "strict": pl.col("VISITOR_COUNTS").mean().over("GEOID") >= 10000,
+    }
+
     # Load data
     with db.get_con() as con:
         pois_weekly = data.pois.load_pois_weekly(con)
@@ -282,10 +302,20 @@ if __name__ == "__main__":
     pois_weekly = data.transformations.add_season(pois_weekly)
     cbgs_weekly = data.transformations.add_season(cbgs_weekly)
 
-    make_poi_figures(
-        pois_weekly=pois_weekly, poi_seg_static=poi_seg_static, figure_path=figure_path
-    )
+    for name, poi_filter in poi_filters.items():
+        subfigure_path = figure_path / name
+        subfigure_path.mkdir(parents=True, exist_ok=True)
+        make_poi_figures(
+            pois_weekly=pois_weekly.filter(poi_filter),
+            poi_seg_static=poi_seg_static,
+            figure_path=subfigure_path,
+        )
 
-    make_cbg_figures(
-        cbgs_weekly=cbgs_weekly, cbg_seg_static=cbg_seg_static, figure_path=figure_path
-    )
+    for name, cbg_filter in cbg_filters.items():
+        subfigure_path = figure_path / name
+        subfigure_path.mkdir(parents=True, exist_ok=True)
+        make_cbg_figures(
+            cbgs_weekly=cbgs_weekly.filter(cbg_filter),
+            cbg_seg_static=cbg_seg_static,
+            figure_path=subfigure_path,
+        )
