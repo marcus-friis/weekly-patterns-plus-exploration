@@ -105,18 +105,14 @@ def plot_model(
     return fig, axes
 
 
-def load_poi_df(filter: FilterType | None = None) -> pl.DataFrame:
+def load_poi_df() -> pl.DataFrame:
     with db.get_con() as con:
         pois = data.pois.load_pois(con)
         poi_visits = data.pois.load_weekly_poi_visits(con)
         poi_seg = data.pois.load_weekly_poi_segregation(con)
 
-    if filter is None:
-        filter = pl.lit(True)
-
     df = (
-        poi_visits.filter(filter)
-        .filter(pl.col("DISTANCE_FROM_CBGS").is_not_null())
+        poi_visits.filter(pl.col("DISTANCE_FROM_CBGS").is_not_null())
         .join(pois.select("ID_STORE", "CATEGORY", "POI_INCOME_QUARTILE"), on="ID_STORE")
         .with_columns(
             pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
@@ -141,18 +137,14 @@ def load_poi_df(filter: FilterType | None = None) -> pl.DataFrame:
     return df
 
 
-def load_cbg_df(filter: FilterType | None = None) -> pl.DataFrame:
+def load_cbg_df() -> pl.DataFrame:
     with db.get_con() as con:
         cbgs = data.cbgs.load_cbgs(con)
         cbg_visits = data.cbgs.load_weekly_cbg_visits(con)
         cbg_seg = data.cbgs.load_weekly_cbg_segregation(con)
 
-    if filter is None:
-        filter = pl.lit(True)
-
     df = (
-        cbg_visits.filter(filter)
-        .join(cbgs.select("GEOID", "INCOME_QUARTILE"), on="GEOID")
+        cbg_visits.join(cbgs.select("GEOID", "INCOME_QUARTILE"), on="GEOID")
         .with_columns(
             pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
             pl.col("DATE_RANGE_START").dt.week().alias("WEEK_OF_YEAR"),
@@ -202,158 +194,25 @@ if __name__ == "__main__":
 
     runs = [
         {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + YEAR + WEEK_OF_YEAR",
             "name": "poi-baseline-segregation",
             "data": poi_df,
-            "x": "AVG_TMAX_BIN",
-            "y": "SEGREGATION",
-            "x_ref": base_bin,
             "x_order": labels,
-            "fe_unit": "ID_STORE",
-            "group": None,
             "split": None,
             "weights": "VISITORS_FROM_CBGS",
         },
         {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + YEAR + WEEK_OF_YEAR",
             "name": "poi-categories-segregation",
             "data": poi_df,
-            "x": "AVG_TMAX_BIN",
-            "y": "SEGREGATION",
-            "x_ref": base_bin,
             "x_order": labels,
-            "fe_unit": "ID_STORE",
-            "group": None,
             "split": "CATEGORY",
             "weights": "VISITORS_FROM_CBGS",
-        },
-        {
-            "name": "poi-anom-categories-by-season-segregation",
-            "data": poi_df,
-            "x": "AVG_TMAX_ANOM_BIN",
-            "y": "SEGREGATION",
-            "x_ref": base_bin_anom,
-            "x_order": labels_anom,
-            "fe_unit": "ID_STORE",
-            "group": "SEASON",
-            "split": "CATEGORY",
-            "weights": "VISITORS_FROM_CBGS",
-        },
-        {
-            "name": "poi-baseline-log-distance",
-            "data": poi_df,
-            "x": "AVG_TMAX_BIN",
-            "y": "log(DISTANCE_FROM_CBGS)",
-            "x_ref": base_bin,
-            "x_order": labels,
-            "fe_unit": "ID_STORE",
-            "group": None,
-            "split": None,
-            "weights": "VISITORS_FROM_CBGS",
-        },
-        {
-            "name": "poi-baseline-log-distance-from-home",
-            "data": poi_df,
-            "x": "AVG_TMAX_BIN",
-            "y": "log(DISTANCE_FROM_HOME)",
-            "x_ref": base_bin,
-            "x_order": labels,
-            "fe_unit": "ID_STORE",
-            "group": None,
-            "split": None,
-            "weights": "VISITORS_FROM_CBGS",
-        },
-        {
-            "name": "poi-anom-segregation",
-            "data": poi_df,
-            "x": "AVG_TMAX_ANOM_BIN",
-            "y": "SEGREGATION",
-            "x_ref": base_bin_anom,
-            "x_order": labels_anom,
-            "fe_unit": "ID_STORE",
-            "group": None,
-            "split": "SEASON",
-            "weights": "VISITORS_FROM_CBGS",
-        },
-        {
-            "name": "poi-anom-log-distance",
-            "data": poi_df,
-            "x": "AVG_TMAX_ANOM_BIN",
-            "y": "log(DISTANCE_FROM_CBGS)",
-            "x_ref": base_bin_anom,
-            "x_order": labels_anom,
-            "fe_unit": "ID_STORE",
-            "group": None,
-            "split": "SEASON",
-            "weights": "VISITORS_FROM_CBGS",
-        },
-        {
-            "name": "poi-anom-log-distance-from-home",
-            "data": poi_df,
-            "x": "AVG_TMAX_ANOM_BIN",
-            "y": "log(DISTANCE_FROM_HOME)",
-            "x_ref": base_bin_anom,
-            "x_order": labels_anom,
-            "fe_unit": "ID_STORE",
-            "group": None,
-            "split": "SEASON",
-            "weights": "VISITORS_FROM_CBGS",
-        },
-        {
-            "name": "cbg-baseline-segregation",
-            "data": cbg_df,
-            "x": "AVG_TMAX_BIN",
-            "y": "SEGREGATION",
-            "x_ref": base_bin,
-            "x_order": labels,
-            "fe_unit": "GEOID",
-            "group": None,
-            "split": None,
-            "weights": "VISITOR_COUNTS",
-        },
-        {
-            "name": "cbg-baseline-log-distance",
-            "data": cbg_df,
-            "x": "AVG_TMAX_BIN",
-            "y": "log(DISTANCE_FROM_CBG)",
-            "x_ref": base_bin,
-            "x_order": labels,
-            "fe_unit": "GEOID",
-            "group": None,
-            "split": None,
-            "weights": "VISITOR_COUNTS",
-        },
-        {
-            "name": "cbg-anom-segregation",
-            "data": cbg_df,
-            "x": "AVG_TMAX_ANOM_BIN",
-            "y": "SEGREGATION",
-            "x_ref": base_bin_anom,
-            "x_order": labels_anom,
-            "fe_unit": "GEOID",
-            "group": None,
-            "split": "SEASON",
-            "weights": "VISITOR_COUNTS",
-        },
-        {
-            "name": "cbg-anom-log-distance",
-            "data": cbg_df,
-            "x": "AVG_TMAX_ANOM_BIN",
-            "y": "log(DISTANCE_FROM_CBG)",
-            "x_ref": base_bin_anom,
-            "x_order": labels_anom,
-            "fe_unit": "GEOID",
-            "group": None,
-            "split": "SEASON",
-            "weights": "VISITOR_COUNTS",
         },
     ]
+
     for r in runs:
-        if r.get("group") is None:
-            eq = f"{r['y']} ~ i({r['x']}, ref='{r['x_ref']}') | {r['fe_unit']} + DATE_RANGE_START"
-        else:
-            eq = f"{r['y']} ~ i({r['x']}, C({r['group']}), ref='{r['x_ref']}') | {r['fe_unit']} + {r['group']}:DATE_RANGE_START"
-
         df_raw = r["data"]
-
         if "ID_STORE" in df_raw.columns:
             filters = config.POI_FILTERS
         elif "GEOID" in df_raw.columns:
@@ -374,18 +233,21 @@ if __name__ == "__main__":
             }
 
             m = pf.feols(  # pyright: ignore[reportCallIssue]
-                eq,
+                r["eq"],
                 **kw,
             )
+            m.summary()
 
-            fig, axes = plot_model(
-                m,
-                x=r["x"],
-                x_ref=r["x_ref"],
-                x_order=r["x_order"],
-                group=r["group"],
-                split=r["split"],
-            )
+            # fig, axes = plot_model(
+            #     m,
+            #     x=r["x"],
+            #     x_ref=r["x_ref"],
+            #     x_order=r["x_order"],
+            #     group=r["group"],
+            #     split=r["split"],
+            # )
+
+            fig = pf.iplot(m)  # pyright: ignore[reportCallIssue]
 
             fig.suptitle(r["name"])
 
@@ -394,6 +256,202 @@ if __name__ == "__main__":
                 dpi=300,
                 bbox_inches="tight",
             )
+
+    # runs = [
+    #     {
+    #         "name": "poi-baseline-segregation",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_BIN",
+    #         "y": "SEGREGATION",
+    #         "x_ref": base_bin,
+    #         "x_order": labels,
+    #         "fe_unit": "ID_STORE",
+    #         "group": None,
+    #         "split": None,
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "poi-categories-segregation",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_BIN",
+    #         "y": "SEGREGATION",
+    #         "x_ref": base_bin,
+    #         "x_order": labels,
+    #         "fe_unit": "ID_STORE",
+    #         "group": None,
+    #         "split": "CATEGORY",
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "poi-anom-categories-by-season-segregation",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_ANOM_BIN",
+    #         "y": "SEGREGATION",
+    #         "x_ref": base_bin_anom,
+    #         "x_order": labels_anom,
+    #         "fe_unit": "ID_STORE",
+    #         "group": "SEASON",
+    #         "split": "CATEGORY",
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "poi-baseline-log-distance",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_BIN",
+    #         "y": "log(DISTANCE_FROM_CBGS)",
+    #         "x_ref": base_bin,
+    #         "x_order": labels,
+    #         "fe_unit": "ID_STORE",
+    #         "group": None,
+    #         "split": None,
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "poi-baseline-log-distance-from-home",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_BIN",
+    #         "y": "log(DISTANCE_FROM_HOME)",
+    #         "x_ref": base_bin,
+    #         "x_order": labels,
+    #         "fe_unit": "ID_STORE",
+    #         "group": None,
+    #         "split": None,
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "poi-anom-segregation",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_ANOM_BIN",
+    #         "y": "SEGREGATION",
+    #         "x_ref": base_bin_anom,
+    #         "x_order": labels_anom,
+    #         "fe_unit": "ID_STORE",
+    #         "group": None,
+    #         "split": "SEASON",
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "poi-anom-log-distance",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_ANOM_BIN",
+    #         "y": "log(DISTANCE_FROM_CBGS)",
+    #         "x_ref": base_bin_anom,
+    #         "x_order": labels_anom,
+    #         "fe_unit": "ID_STORE",
+    #         "group": None,
+    #         "split": "SEASON",
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "poi-anom-log-distance-from-home",
+    #         "data": poi_df,
+    #         "x": "AVG_TMAX_ANOM_BIN",
+    #         "y": "log(DISTANCE_FROM_HOME)",
+    #         "x_ref": base_bin_anom,
+    #         "x_order": labels_anom,
+    #         "fe_unit": "ID_STORE",
+    #         "group": None,
+    #         "split": "SEASON",
+    #         "weights": "VISITORS_FROM_CBGS",
+    #     },
+    #     {
+    #         "name": "cbg-baseline-segregation",
+    #         "data": cbg_df,
+    #         "x": "AVG_TMAX_BIN",
+    #         "y": "SEGREGATION",
+    #         "x_ref": base_bin,
+    #         "x_order": labels,
+    #         "fe_unit": "GEOID",
+    #         "group": None,
+    #         "split": None,
+    #         "weights": "VISITOR_COUNTS",
+    #     },
+    #     {
+    #         "name": "cbg-baseline-log-distance",
+    #         "data": cbg_df,
+    #         "x": "AVG_TMAX_BIN",
+    #         "y": "log(DISTANCE_FROM_CBG)",
+    #         "x_ref": base_bin,
+    #         "x_order": labels,
+    #         "fe_unit": "GEOID",
+    #         "group": None,
+    #         "split": None,
+    #         "weights": "VISITOR_COUNTS",
+    #     },
+    #     {
+    #         "name": "cbg-anom-segregation",
+    #         "data": cbg_df,
+    #         "x": "AVG_TMAX_ANOM_BIN",
+    #         "y": "SEGREGATION",
+    #         "x_ref": base_bin_anom,
+    #         "x_order": labels_anom,
+    #         "fe_unit": "GEOID",
+    #         "group": None,
+    #         "split": "SEASON",
+    #         "weights": "VISITOR_COUNTS",
+    #     },
+    #     {
+    #         "name": "cbg-anom-log-distance",
+    #         "data": cbg_df,
+    #         "x": "AVG_TMAX_ANOM_BIN",
+    #         "y": "log(DISTANCE_FROM_CBG)",
+    #         "x_ref": base_bin_anom,
+    #         "x_order": labels_anom,
+    #         "fe_unit": "GEOID",
+    #         "group": None,
+    #         "split": "SEASON",
+    #         "weights": "VISITOR_COUNTS",
+    #     },
+    # ]
+
+    # for r in runs:
+    #     if r.get("group") is None:
+    #         eq = f"{r['y']} ~ i({r['x']}, ref='{r['x_ref']}') | {r['fe_unit']} + DATE_RANGE_START"
+    #     else:
+    #         eq = f"{r['y']} ~ i({r['x']}, C({r['group']}), ref='{r['x_ref']}') | {r['fe_unit']} + {r['group']}:DATE_RANGE_START"
+    #
+    #     df_raw = r["data"]
+    #
+    #     if "ID_STORE" in df_raw.columns:
+    #         filters = config.POI_FILTERS
+    #     elif "GEOID" in df_raw.columns:
+    #         filters = config.CBG_FILTERS
+    #     else:
+    #         raise
+    #
+    #     for name, f in filters.items():
+    #         subfigure_path = figure_path / name / "models"
+    #         subfigure_path.mkdir(exist_ok=True, parents=True)
+    #
+    #         df = df_raw.filter(f)
+    #         kw = {
+    #             "data": df,
+    #             "weights": r.get("weights"),
+    #             "fsplit": r.get("split"),  # split or fsplit
+    #             "vcov": {"CRV1": "YEAR_WEEK"},
+    #         }
+    #
+    #         m = pf.feols(  # pyright: ignore[reportCallIssue]
+    #             eq,
+    #             **kw,
+    #         )
+    #
+    #         fig, axes = plot_model(
+    #             m,
+    #             x=r["x"],
+    #             x_ref=r["x_ref"],
+    #             x_order=r["x_order"],
+    #             group=r["group"],
+    #             split=r["split"],
+    #         )
+    #
+    #         fig.suptitle(r["name"])
+    #
+    #         fig.savefig(
+    #             subfigure_path / f"{r.get('name', 'unnamed')}.png",
+    #             dpi=300,
+    #             bbox_inches="tight",
+    #         )
 
     # Y = "log(DISTANCE)"
     # X = "AVG_TMAX_ANOM_BIN"
