@@ -11,9 +11,6 @@ from wpp.plotting.common import make_grid
 sns.set_theme(style="ticks")
 
 
-type FilterType = pl.Expr | tuple[pl.Expr, ...]
-
-
 def plot_model(
     model,
     x: str,
@@ -149,7 +146,6 @@ def load_cbg_df(filter: FilterType | None = None) -> pl.DataFrame:
         cbgs = data.cbgs.load_cbgs(con)
         cbg_visits = data.cbgs.load_weekly_cbg_visits(con)
         cbg_seg = data.cbgs.load_weekly_cbg_segregation(con)
-        print(cbg_visits)
 
     if filter is None:
         filter = pl.lit(True)
@@ -181,7 +177,6 @@ def load_cbg_df(filter: FilterType | None = None) -> pl.DataFrame:
 
 if __name__ == "__main__":
     figure_path = config.FIGURE_PATH
-    figure_path.mkdir(parents=True, exist_ok=True)
 
     breaks = [0, 5, 10, 15, 20, 25, 30, 35]
     labels = [
@@ -201,12 +196,7 @@ if __name__ == "__main__":
     labels_anom = ["<-4", "-4,-2", "-2,-1", "-1,1", "1,2", "2,4", "4+"]
     base_bin_anom = "-1,1"
 
-    poi_filter = (
-        pl.col("NUM_HOME_GROUPS").fill_null(0).mean().over("ID_STORE") >= 20,
-        pl.col("VISITORS_FROM_CBGS").mean().over("ID_STORE") >= 400,
-    )
-    poi_df = load_poi_df(poi_filter)
-
+    poi_df = load_poi_df()
     cbg_df = load_cbg_df()
     print("Data loaded!")
 
@@ -221,6 +211,30 @@ if __name__ == "__main__":
             "fe_unit": "ID_STORE",
             "group": None,
             "split": None,
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "poi-categories-segregation",
+            "data": poi_df,
+            "x": "AVG_TMAX_BIN",
+            "y": "SEGREGATION",
+            "x_ref": base_bin,
+            "x_order": labels,
+            "fe_unit": "ID_STORE",
+            "group": None,
+            "split": "CATEGORY",
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "name": "poi-anom-categories-by-season-segregation",
+            "data": poi_df,
+            "x": "AVG_TMAX_ANOM_BIN",
+            "y": "SEGREGATION",
+            "x_ref": base_bin_anom,
+            "x_order": labels_anom,
+            "fe_unit": "ID_STORE",
+            "group": "SEASON",
+            "split": "CATEGORY",
             "weights": "VISITORS_FROM_CBGS",
         },
         {
@@ -337,34 +351,49 @@ if __name__ == "__main__":
             eq = f"{r['y']} ~ i({r['x']}, ref='{r['x_ref']}') | {r['fe_unit']} + DATE_RANGE_START"
         else:
             eq = f"{r['y']} ~ i({r['x']}, C({r['group']}), ref='{r['x_ref']}') | {r['fe_unit']} + {r['group']}:DATE_RANGE_START"
-        kw = {
-            "data": r["data"],
-            "weights": r.get("weights"),
-            "fsplit": r.get("split"),  # split or fsplit
-            "vcov": {"CRV1": "YEAR_WEEK"},
-        }
 
-        m = pf.feols(  # pyright: ignore[reportCallIssue]
-            eq,
-            **kw,
-        )
+        df_raw = r["data"]
 
-        fig, axes = plot_model(
-            m,
-            x=r["x"],
-            x_ref=r["x_ref"],
-            x_order=r["x_order"],
-            group=r["group"],
-            split=r["split"],
-        )
+        if "ID_STORE" in df_raw.columns:
+            filters = config.POI_FILTERS
+        elif "GEOID" in df_raw.columns:
+            filters = config.CBG_FILTERS
+        else:
+            raise
 
-        fig.suptitle(r["name"])
+        for name, f in filters.items():
+            subfigure_path = figure_path / name / "models"
+            subfigure_path.mkdir(exist_ok=True, parents=True)
 
-        fig.savefig(
-            figure_path / f"{r.get('name', 'unnamed')}.png",
-            dpi=300,
-            bbox_inches="tight",
-        )
+            df = df_raw.filter(f)
+            kw = {
+                "data": df,
+                "weights": r.get("weights"),
+                "fsplit": r.get("split"),  # split or fsplit
+                "vcov": {"CRV1": "YEAR_WEEK"},
+            }
+
+            m = pf.feols(  # pyright: ignore[reportCallIssue]
+                eq,
+                **kw,
+            )
+
+            fig, axes = plot_model(
+                m,
+                x=r["x"],
+                x_ref=r["x_ref"],
+                x_order=r["x_order"],
+                group=r["group"],
+                split=r["split"],
+            )
+
+            fig.suptitle(r["name"])
+
+            fig.savefig(
+                subfigure_path / f"{r.get('name', 'unnamed')}.png",
+                dpi=300,
+                bbox_inches="tight",
+            )
 
     # Y = "log(DISTANCE)"
     # X = "AVG_TMAX_ANOM_BIN"
