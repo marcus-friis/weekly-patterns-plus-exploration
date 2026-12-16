@@ -1,4 +1,3 @@
-import lets_plot
 import polars as pl
 import pyfixest as pf
 import seaborn as sns
@@ -17,17 +16,23 @@ def load_poi_df() -> pl.DataFrame:
 
     df = (
         poi_visits.filter(pl.col("DISTANCE_FROM_CBGS").is_not_null())
-        .join(pois.select("ID_STORE", "CATEGORY", "POI_INCOME_QUARTILE"), on="ID_STORE")
+        .join(
+            pois.select(
+                "ID_STORE",
+                "CATEGORY",
+                "POI_GEOID",
+                "POI_INCOME_QUARTILE",
+                "COUNTYFP",
+                "CELL_ID",
+                "CBSA_NAME",
+            ),
+            on="ID_STORE",
+        )
         .with_columns(
             pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
             pl.col("DATE_RANGE_START").dt.week().alias("WEEK_OF_YEAR"),
-            pl.col("DISTANCE_FROM_CBGS").alias("DISTANCE"),
             pl.col("ID_STORE").alias("UNIT_ID"),
-            pl.col("VISITORS_FROM_CBGS").alias("WEIGHT"),
             pl.col("POI_INCOME_QUARTILE").alias("INCOME_QUARTILE"),
-        )
-        .with_columns(
-            (pl.col("YEAR") * 100 + pl.col("WEEK_OF_YEAR")).alias("YEAR_WEEK"),
             pl.col("AVG_TMAX")
             .bin_intervals(breaks, labels=labels)
             .alias("AVG_TMAX_BIN"),
@@ -52,12 +57,6 @@ def load_cbg_df() -> pl.DataFrame:
         .with_columns(
             pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
             pl.col("DATE_RANGE_START").dt.week().alias("WEEK_OF_YEAR"),
-            pl.col("DISTANCE_FROM_CBG").alias("DISTANCE"),
-            pl.col("GEOID").alias("UNIT_ID"),
-            pl.col("VISITOR_COUNTS").alias("WEIGHT"),
-        )
-        .with_columns(
-            (pl.col("YEAR") * 100 + pl.col("WEEK_OF_YEAR")).alias("YEAR_WEEK"),
             pl.col("AVG_TMAX")
             .bin_intervals(breaks, labels=labels)
             .alias("AVG_TMAX_BIN"),
@@ -99,110 +98,138 @@ if __name__ == "__main__":
     poi_runs = [
         {
             "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}')",
-            "name": "poi-naive-segregation",
+            "name": "0-poi-ols",
             "x_order": labels,
             "split": None,
             "weights": "VISITORS_FROM_CBGS",
         },
         {
             "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | ID_STORE + DATE_RANGE_START",
-            "name": "poi-strict-segregation",
+            "name": "1-poi-strict-fe",
             "x_order": labels,
             "split": None,
             "weights": "VISITORS_FROM_CBGS",
         },
         {
-            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + YEAR + WEEK_OF_YEAR",
-            "name": "poi-baseline-segregation",
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | ID_STORE + DATE_RANGE_START",
+            "name": "1.1-poi-strict-unweighted-fe",
+            "x_order": labels,
+            "split": None,
+            "weights": None,
+        },
+        {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | ID_STORE + YEAR + WEEK_OF_YEAR",
+            "name": "1.2-poi-strict-fe",
             "x_order": labels,
             "split": None,
             "weights": "VISITORS_FROM_CBGS",
         },
         {
-            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + YEAR + WEEK_OF_YEAR",
-            "name": "poi-categories-segregation",
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + DATE_RANGE_START",
+            "name": "2-poi-fe",
+            "x_order": labels,
+            "split": None,
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + CELL_ID + DATE_RANGE_START",
+            "name": "2.1-poi-fe",
+            "x_order": labels,
+            "split": None,
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | POI_GEOID:CATEGORY + CELL_ID + DATE_RANGE_START",
+            "name": "2.2-poi-fe",
+            "x_order": labels,
+            "split": None,
+            "weights": "VISITORS_FROM_CBGS",
+        },
+        {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | ID_STORE + DATE_RANGE_START",
+            "name": "3-poi-categories-fe",
             "x_order": labels,
             "split": "CATEGORY",
             "weights": "VISITORS_FROM_CBGS",
         },
+        # {
+        #     "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, C(CATEGORY), ref='{base_bin}') | ID_STORE + DATE_RANGE_START",
+        #     "name": "3.1-poi-category-interaction-fe",
+        #     "x_order": labels,
+        #     "split": "CATEGORY",
+        #     "weights": "VISITORS_FROM_CBGS",
+        # },
     ]
 
-    models = []
     for r in poi_runs:
         for sample, f in config.POI_FILTERS.items():
             kw = {
                 "data": poi_df.filter(f),
                 "weights": r.get("weights"),
                 "fsplit": r.get("split"),  # split or fsplit
-                "vcov": {"CRV1": "YEAR_WEEK"},
+                "vcov": {"CRV1": "DATE_RANGE_START + CELL_ID"},
             }
+            eq = r["eq"]
             m = pf.feols(  # pyright: ignore[reportCallIssue]
-                r["eq"],
+                eq,
                 **kw,
             )
-            models.append(m)
             m.summary()
             save_coef_plot(
                 m,
-                figure_path / sample / "models" / f"{r['name']}.png",
-                labels,
+                figure_path / sample / "models" / "poi" / f"{r['name']}.png",
+                r["x_order"],
                 base_bin,
             )
 
-    # pf.etable(models)
-
     cbg_runs = [
         {
-            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + YEAR + WEEK_OF_YEAR",
-            "name": "cbg-baseline-segregation",
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}')",
+            "name": "0-cbg-ols",
             "x_order": labels,
             "split": None,
             "weights": "VISITOR_COUNTS",
         },
         {
-            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | CATEGORY + YEAR + WEEK_OF_YEAR",
-            "name": "cbg-categories-segregation",
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | GEOID + DATE_RANGE_START",
+            "name": "1-cbg-strict-fe",
             "x_order": labels,
-            "split": "CATEGORY",
+            "split": None,
+            "weights": "VISITOR_COUNTS",
+        },
+        {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | GEOID + YEAR + WEEK_OF_YEAR",
+            "name": "1.1-cbg-strict-fe",
+            "x_order": labels,
+            "split": None,
+            "weights": "VISITOR_COUNTS",
+        },
+        {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | GEOID + YEAR + WEEK_OF_YEAR",
+            "name": "2-cbg-income-fe",
+            "x_order": labels,
+            "split": "INCOME_QUARTILE",
             "weights": "VISITOR_COUNTS",
         },
     ]
 
     for r in cbg_runs:
-        df_raw = cbg_df
-        filters = config.CBG_FILTERS
-
-        for sample, f in filters.items():
-            subfigure_path = figure_path / sample / "models"
-            subfigure_path.mkdir(exist_ok=True, parents=True)
-
-            df = df_raw.filter(f)
+        for sample, f in config.CBG_FILTERS.items():
             kw = {
-                "data": df,
+                "data": cbg_df.filter(f),
                 "weights": r.get("weights"),
                 "fsplit": r.get("split"),  # split or fsplit
-                "vcov": {"CRV1": "YEAR_WEEK"},
+                "vcov": {"CRV1": "DATE_RANGE_START"},
             }
-
+            eq = r["eq"]
             m = pf.feols(  # pyright: ignore[reportCallIssue]
-                r["eq"],
+                eq,
                 **kw,
             )
             m.summary()
-
-            # fig, axes = plot_model(
-            #     m,
-            #     x=r["x"],
-            #     x_ref=r["x_ref"],
-            #     x_order=r["x_order"],
-            #     group=r["group"],
-            #     split=r["split"],
-            # )
-
-            fig = pf.iplot(m)  # pyright: ignore[reportCallIssue]
-            fig.suptitle(r["name"])
-            fig.savefig(
-                subfigure_path / f"{r.get('name', 'unnamed')}.png",
-                dpi=300,
-                bbox_inches="tight",
+            save_coef_plot(
+                m,
+                figure_path / sample / "models" / "cbg" / f"{r['name']}.png",
+                labels,
+                base_bin,
             )

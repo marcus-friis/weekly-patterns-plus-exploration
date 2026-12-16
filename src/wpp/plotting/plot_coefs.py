@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from pathlib import Path
+from textwrap import fill
 
 import pandas as pd
 from lets_plot import (
@@ -22,13 +23,39 @@ from lets_plot.plot.core import PlotSpec
 from pyfixest.estimation import Feols, FixestMulti
 
 
+def _models(m: Feols | FixestMulti) -> list[Feols]:
+    return list(m.all_fitted_models.values()) if isinstance(m, FixestMulti) else [m]
+
+
+def _sample(model: Feols) -> str:
+    value = str(getattr(model, "_sample_split_value", None))
+    return "All" if value.lower() in ("none", "all") else value
+
+
+def add_fit_info(p: PlotSpec, m: Feols | FixestMulti) -> PlotSpec:
+    """Add the equation as subtitle and fit statistics as caption."""
+    models = _models(m)
+    first = models[0]
+    header = [
+        f"Dep. var.: {first._depvar}, Fixed effects: {first._fixef or 'none'}",
+    ]
+    stats: list[str] = []
+    for model in models:
+        line = f"Obs.: {model._N}   RMSE: {model._rmse:.3f}   R2: {model._r2:.3f}"
+        if model._fixef:
+            line += f"   R2 Within: {model._r2_within:.3f}"
+        if isinstance(m, FixestMulti):
+            line = f"{_sample(model)}: {line}"
+        stats.append(line)
+    return p + labs(subtitle="\n".join(header), caption="\n".join(stats))
+
+
 def coef_table(
     m: Feols | FixestMulti, labels: Sequence[str], base_bin: str
 ) -> pd.DataFrame:
     """Collect estimates and 95% CIs, one panel per sample split."""
-    models = list(m.all_fitted_models.values()) if isinstance(m, FixestMulti) else [m]
     tables: list[pd.DataFrame] = []
-    for model in models:
+    for model in _models(m):
         t = model.tidy().reset_index()
         t["bin"] = t["Coefficient"].str.split("::").str[-1]
         t = t[t["bin"].isin(labels)]
@@ -36,8 +63,7 @@ def coef_table(
         # add the reference bin as an explicit zero
         ref = pd.DataFrame({"bin": [base_bin], "est": [0.0], "lo": [0.0], "hi": [0.0]})
         t = pd.concat([t[["bin", "est", "lo", "hi"]], ref], ignore_index=True)
-        split_value = str(getattr(model, "_sample_split_value", None))
-        t["panel"] = "All" if split_value.lower() in ("none", "all") else split_value
+        t["panel"] = _sample(model)
         tables.append(t)
     return pd.concat(tables, ignore_index=True)
 
@@ -66,9 +92,12 @@ def plot_coefs(df: pd.DataFrame, labels: Sequence[str], base_bin: str) -> PlotSp
 
 
 def save_coef_plot(
-    m: Feols | FixestMulti, path: Path, labels: Sequence[str], base_bin: str
+    m: Feols | FixestMulti,
+    path: Path,
+    labels: Sequence[str],
+    base_bin: str,
 ) -> None:
     """Plot a fitted model and save it, creating parent folders."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fig = plot_coefs(coef_table(m, labels, base_bin), labels, base_bin)
-    ggsave(fig, str(path.resolve()))
+    ggsave(add_fit_info(fig, m), str(path.resolve()))
