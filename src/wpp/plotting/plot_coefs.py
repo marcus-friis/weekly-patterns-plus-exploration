@@ -36,9 +36,14 @@ def add_fit_info(p: PlotSpec, m: Feols | FixestMulti) -> PlotSpec:
     """Add the equation as subtitle and fit statistics as caption."""
     models = _models(m)
     first = models[0]
+    fixef = (first._fixef or "none").replace("+", " + ")
     header = [
-        f"Dep. var.: {first._depvar}, Fixed effects: {first._fixef or 'none'}",
+        f"Dep. var.: {first._depvar}",
+        fill(f"Fixed effects: {fixef}", width=55, break_long_words=False),
     ]
+    # header = [
+    #     f"Dep. var.: {first._depvar}, Fixed effects: {first._fixef or 'none'}",
+    # ]
     stats: list[str] = []
     for model in models:
         line = f"Obs.: {model._N}   RMSE: {model._rmse:.3f}   R2: {model._r2:.3f}"
