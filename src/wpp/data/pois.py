@@ -37,6 +37,7 @@ def load_pois(
         c.CBSA_NAME,
         c.CBSA_NAME_FULL,
         p.*,
+        bg.COUNTYFP,
         bg.INCOME_QUARTILE AS POI_INCOME_QUARTILE,
         bg.INCOME_DECILE AS POI_INCOME_DECILE,
         p.SUB_CATEGORY AS NAICS_TITLE,
