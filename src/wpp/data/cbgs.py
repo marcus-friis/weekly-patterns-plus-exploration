@@ -35,6 +35,7 @@ def load_cbgs(
     query = """
     SELECT
         GEOID,
+        COUNTYFP,
         CBSAFP,
         CBSA_NAME,
         CBSA_NAME_FULL,

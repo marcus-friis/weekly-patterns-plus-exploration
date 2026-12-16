@@ -53,7 +53,7 @@ def load_cbg_df() -> pl.DataFrame:
         cbg_seg = data.cbgs.load_weekly_cbg_segregation(con)
 
     df = (
-        cbg_visits.join(cbgs.select("GEOID", "INCOME_QUARTILE"), on="GEOID")
+        cbg_visits.join(cbgs.select("GEOID", "INCOME_QUARTILE", "COUNTYFP"), on="GEOID")
         .with_columns(
             pl.col("DATE_RANGE_START").dt.iso_year().alias("YEAR"),
             pl.col("DATE_RANGE_START").dt.week().alias("WEEK_OF_YEAR"),
@@ -200,6 +200,13 @@ if __name__ == "__main__":
         {
             "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | GEOID + YEAR + WEEK_OF_YEAR",
             "name": "1.1-cbg-strict-fe",
+            "x_order": labels,
+            "split": None,
+            "weights": "VISITOR_COUNTS",
+        },
+        {
+            "eq": f"SEGREGATION ~ i(AVG_TMAX_BIN, ref='{base_bin}') | COUNTYFP + DATE_RANGE_START",
+            "name": "1.2-cbg-strict-fe",
             "x_order": labels,
             "split": None,
             "weights": "VISITOR_COUNTS",
