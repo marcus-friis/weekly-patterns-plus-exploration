@@ -7,6 +7,7 @@ from . import (
     models,
     pairwise_density,
     plot_coefs,
+    super_nice_cool_model_plots,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "models",
     "pairwise_density",
     "plot_coefs",
+    "super_nice_cool_model_plots",
 ]
