@@ -50,6 +50,7 @@ def plot_model(model: Feols) -> PlotSpec:
     var = variables.pop()
     t = t.assign(bin=parts.str[1])
 
+    # pyfixest has no public accessor for the raw estimation data
     if getattr(model, "_data", None) is None:
         raise ValueError("Fit with store_data=True and lean=False.")
     levels = _levels(model._data[var])
@@ -60,19 +61,25 @@ def plot_model(model: Feols) -> PlotSpec:
     ref = pd.DataFrame({"bin": [base_bin], "Estimate": 0.0})
     df = pd.concat([t, ref], ignore_index=True)
 
-    fixef = (model._fixef or "none").replace("+", " + ")
-    stats = f"N = {model._N:,}, RMSE = {model._rmse:.3f}, R² = {model._r2:.3f}"
-    if model._fixef:
-        stats += f", within R² = {model._r2_within:.3f}"
+    fixef = model.model.fixed_effects
+    fit = model.fitstat
+    stats = f"N = {model.sample_info.n_obs:,}, RMSE = {fit.rmse:.3f}, R² = {fit.r2:.3f}"
+    if fixef:
+        stats += f", within R² = {fit.r2_within:.3f}"
 
-    return (
+    title = f"FE: {' + '.join(fixef or ['none'])}"
+    sample_split = model.model.sample_split
+    if sample_split:
+        title += f"\n{sample_split.var} = {sample_split.value}"
+
+    return (  # pyright: ignore[reportReturnType]
         ggplot(df, aes(x="bin"))
         + geom_hline(yintercept=0, linetype="dashed", color="gray")
         + geom_errorbar(aes(ymin="2.5%", ymax="97.5%"), width=0.3)
         + geom_point(aes(y="Estimate"), size=3)
         + scale_x_discrete(limits=levels)
-        + ggtitle(f"FE: {fixef}", subtitle=stats)
-        + labs(x=var, y=f"Effect on {model._depvar} vs. {base_bin} (95% CI)")
+        + ggtitle(title, subtitle=stats)
+        + labs(x=var, y=f"Effect vs. {base_bin}")
         + theme(
             axis_text_x=element_text(angle=45),
             plot_title=element_text(size=13),
@@ -85,9 +92,9 @@ def plot_models(models: Sequence[Feols], ncol: int = 3) -> SupPlotsSpec:
     """One subfigure per model; y-axis shared if the dep. var. is the same."""
     ncol = min(ncol, len(models))
     nrow = -(-len(models) // ncol)
-    sharey = len({model._depvar for model in models}) == 1
+    sharey = len({model.model.depvar for model in models}) == 1
     panels = [plot_model(model) for model in models]
-    return gggrid(panels, ncol=ncol, sharey=sharey) + ggsize(420 * ncol, 360 * nrow)
+    return gggrid(panels, ncol=ncol, sharey=sharey) + ggsize(420 * ncol, 360 * nrow)  # pyright: ignore[reportReturnType, reportArgumentType]
 
 
 def plot_multi(m: FixestMulti, ncol: int = 3) -> SupPlotsSpec:
